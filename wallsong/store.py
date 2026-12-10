@@ -244,22 +244,26 @@ class Store:
             out["reason"] = problem
         return out
 
-    def scan(self):
-        """Walk the collection, re-key moved or edited wallpapers, drop the gone ones."""
-        found = {}                                  # fingerprint -> rel path
-        by_rel = {}
+    def wallpapers(self):
+        """Every wallpaper file in the collection (absolute paths)."""
         for dirpath, dirs, files in os.walk(self.root, followlinks=True):
             dirs[:] = [d for d in dirs if d not in SKIP_DIRS]
             for n in files:
                 if is_wallpaper(n):
-                    full = os.path.join(dirpath, n)
-                    try:
-                        fp = fingerprint(full)
-                    except OSError:
-                        continue
-                    rel = os.path.relpath(full, self.root)
-                    found[fp] = rel
-                    by_rel[rel] = fp
+                    yield os.path.join(dirpath, n)
+
+    def scan(self):
+        """Walk the collection, re-key moved or edited wallpapers, drop the gone ones."""
+        found = {}                                  # fingerprint -> rel path
+        by_rel = {}
+        for full in self.wallpapers():
+            try:
+                fp = fingerprint(full)
+            except OSError:
+                continue
+            rel = os.path.relpath(full, self.root)
+            found[fp] = rel
+            by_rel[rel] = fp
         report = {"kept": 0, "moved": 0, "rekeyed": 0, "dropped": []}
         claimed = set()
         for key in list(self.papers):

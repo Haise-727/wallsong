@@ -1,5 +1,7 @@
 # wallsong
 
+[![tests](https://github.com/Haise-727/wallsong/actions/workflows/tests.yml/badge.svg)](https://github.com/Haise-727/wallsong/actions/workflows/tests.yml)
+
 Remember which music belongs to which wallpaper.
 
 You pick a song for a wallpaper once. wallsong keeps that link in a small file
@@ -18,8 +20,8 @@ It also handles the two chores around wallpaper music:
   `wallsong download` save it as a local file with yt-dlp.
 
 wallsong does no fading or ducking itself. A desktop shell, bar or wallpaper
-script asks `wallsong resolve --json` and plays the answer its own way. A plain
-`wallsong play` is included for everything else.
+script asks `wallsong resolve --json` and plays the answer its own way. For
+everything else, `wallsong switch` plays it in the background.
 
 ## Install
 
@@ -35,8 +37,10 @@ ln -s "$PWD/wallsong/bin/wallsong" ~/.local/bin/wallsong
 ```
 
 It needs Python 3.11 or newer and nothing else from PyPI. These programs are
-used when installed: **mpv** for `play` and URL playback, **ffmpeg** for
-`extract`, **yt-dlp** for `download`.
+used when installed: **mpv** for playing, **ffmpeg** for `extract` and
+`level`, **yt-dlp** for `download`. `wallsong doctor` checks all of it.
+
+Tab completion: `wallsong help completion` has the line for bash, fish or zsh.
 
 ## Quick start
 
@@ -53,29 +57,23 @@ wallsong list
 Run `wallsong` or `wallsong help` for the command list, and
 `wallsong help COMMAND` for one command's options and examples.
 
-## Use it from your own setup
+## Hook it to your wallpaper setter
 
-Call `resolve` whenever the wallpaper changes:
+Run `wallsong switch` with the new wallpaper whenever it changes:
 
 ```sh
-#!/bin/sh
-# Run after setting the wallpaper "$1". `play` becomes mpv, so its PID is the player's.
-pidfile="${XDG_RUNTIME_DIR:-/tmp}/wallsong.pid"
-[ -f "$pidfile" ] && kill "$(cat "$pidfile")" 2>/dev/null
-if wallsong resolve "$1" >/dev/null; then
-    wallsong play "$1" &
-    echo $! > "$pidfile"
-fi
+wallsong switch ~/Pictures/Wallpapers/Arknights/W.jpg --delay 2
 ```
 
-The exit status says what to do: 0 play, 1 stay silent, 2 the song is linked
-but missing (worth a notification). For a video wallpaper, pass its current
-time as `--offset` so the music lines up. `wallsong help json` describes the
-JSON answer for programs that want to run their own player.
+It stops the last song and plays this one in the background, or stays silent
+when the wallpaper has none. `--delay` keeps quick flicking through wallpapers
+quiet. [docs/hooks.md](https://github.com/Haise-727/wallsong/blob/main/docs/hooks.md) has the line for waypaper, swww/awww,
+hyprpaper, mpvpaper, Variety and feh.
 
-The [Ashura](https://github.com/Haise-727/ashura) desktop uses wallsong this way,
-with a delay before the music starts, fades, ducking for other sound and a
-settings page for linking.
+Programs that want their own player (fades, ducking) read
+`wallsong resolve --json PAPER` instead; `wallsong help json` describes it.
+The [Ashura](https://github.com/Haise-727/ashura) desktop works this way, with
+fades, ducking for other sound and a settings page for linking.
 
 <!-- generated from wallsong/helptext.py by tools/readme.py: edit there -->
 
@@ -167,14 +165,48 @@ wallsong scan
 Play a wallpaper's music with mpv (plain, loops).
 
 ```text
-A simple default player: audio only, looping, at the record's volume and
-levelled loudness (see `wallsong help level`), from its start point plus --offset (seconds the wallpaper has already been shown,
-or a video wallpaper's current time). It does not fade or duck; front ends
-that want that run their own player from `resolve --json`.
+A simple default player in the foreground: audio only, looping, at the
+record's volume and levelled loudness (see `wallsong help level`), from its
+start point plus --offset (seconds the wallpaper has already been shown, or a
+video wallpaper's current time). It does not fade or duck; front ends that
+want that run their own player from `resolve --json`. To play in the
+background whenever the wallpaper changes, use `switch`.
 ```
 
 ```sh
 wallsong play ~/Pictures/Wallpapers/Arknights/W.jpg --offset 3
+```
+
+### `wallsong switch PAPER [--offset S] [--delay S]`
+
+Play a wallpaper's music in the background.
+
+```text
+The command to run from a wallpaper setter. It stops the song the last
+switch started, then plays PAPER's music in the background (as `play` would)
+and returns at once. A wallpaper without music leaves it silent.
+
+--delay waits before starting, so flicking through wallpapers stays quiet:
+each switch cancels the one before, and only the wallpaper you stay on plays.
+The exit status is resolve's: 0 playing, 1 no music, 2 music missing.
+docs/hooks.md has lines for waypaper, swww, hyprpaper, mpvpaper and more.
+```
+
+```sh
+wallsong switch ~/Pictures/Wallpapers/Arknights/W.jpg
+wallsong switch "$wallpaper" --delay 2           # in waypaper's post_command
+```
+
+### `wallsong stop`
+
+Stop the music `switch` started.
+
+```text
+Ends the background player, if one is running.
+```
+
+```sh
+wallsong stop
 ```
 
 ### `wallsong download [PAPER...]`
@@ -237,6 +269,36 @@ links made before, or with --again after replacing a music file.
 ```sh
 wallsong level
 wallsong level --again ~/Pictures/Wallpapers/Arknights
+```
+
+### `wallsong doctor`
+
+Check the setup and the links, say what to fix.
+
+```text
+Shows which of mpv, ffmpeg, ffprobe and yt-dlp are installed, whether the
+wallpapers and music folders exist, and every link with a problem (a gone
+wallpaper, a missing music file), plus songs not measured or not downloaded.
+Exits 1 when it finds a problem, so scripts can use it too.
+```
+
+```sh
+wallsong doctor
+```
+
+### `wallsong completion SHELL`
+
+Print tab completion for bash, fish or zsh.
+
+```text
+Prints a completion script for commands, options, help topics and files.
+Save it where your shell looks (examples), then open a new shell.
+```
+
+```sh
+wallsong completion fish > ~/.config/fish/completions/wallsong.fish
+wallsong completion bash > ~/.local/share/bash-completion/completions/wallsong
+wallsong completion zsh > ~/.zfunc/_wallsong     # with ~/.zfunc in $fpath
 ```
 
 ## More
@@ -329,7 +391,7 @@ python3 -m unittest discover -s tests     # extract tests run when ffmpeg is ins
 python3 tools/readme.py                    # after editing wallsong/helptext.py
 ```
 
-The plan and the decisions behind it are in [docs/PLAN.md](docs/PLAN.md).
+The plan and the decisions behind it are in [docs/PLAN.md](https://github.com/Haise-727/wallsong/blob/main/docs/PLAN.md).
 
 ## Licence
 

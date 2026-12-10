@@ -73,11 +73,34 @@ prints the report without saving anything. See `wallsong help matching`.""",
         "synopsis": "play PAPER [--offset S]",
         "summary": "play a wallpaper's music with mpv (plain, loops)",
         "description": """\
-A simple default player: audio only, looping, at the record's volume and
-levelled loudness (see `wallsong help level`), from its start point plus --offset (seconds the wallpaper has already been shown,
-or a video wallpaper's current time). It does not fade or duck; front ends
-that want that run their own player from `resolve --json`.""",
+A simple default player in the foreground: audio only, looping, at the
+record's volume and levelled loudness (see `wallsong help level`), from its
+start point plus --offset (seconds the wallpaper has already been shown, or a
+video wallpaper's current time). It does not fade or duck; front ends that
+want that run their own player from `resolve --json`. To play in the
+background whenever the wallpaper changes, use `switch`.""",
         "examples": "wallsong play ~/Pictures/Wallpapers/Arknights/W.jpg --offset 3",
+    },
+    "switch": {
+        "synopsis": "switch PAPER [--offset S] [--delay S]",
+        "summary": "play a wallpaper's music in the background",
+        "description": """The command to run from a wallpaper setter. It stops the song the last
+switch started, then plays PAPER's music in the background (as `play` would)
+and returns at once. A wallpaper without music leaves it silent.
+
+--delay waits before starting, so flicking through wallpapers stays quiet:
+each switch cancels the one before, and only the wallpaper you stay on plays.
+The exit status is resolve's: 0 playing, 1 no music, 2 music missing.
+docs/hooks.md has lines for waypaper, swww, hyprpaper, mpvpaper and more.""",
+        "examples": """\
+wallsong switch ~/Pictures/Wallpapers/Arknights/W.jpg
+wallsong switch "$wallpaper" --delay 2           # in waypaper's post_command""",
+    },
+    "stop": {
+        "synopsis": "stop",
+        "summary": "stop the music `switch` started",
+        "description": "Ends the background player, if one is running.",
+        "examples": "wallsong stop",
     },
     "download": {
         "synopsis": "download [PAPER...]",
@@ -124,6 +147,27 @@ never pushing its loudest moment above -1 dB. `play` applies it.
 link, download and extract measure new songs by themselves. Run level for
 links made before, or with --again after replacing a music file.""",
         "examples": "wallsong level\nwallsong level --again ~/Pictures/Wallpapers/Arknights",
+    },
+    "doctor": {
+        "synopsis": "doctor",
+        "summary": "check the setup and the links, say what to fix",
+        "description": """\
+Shows which of mpv, ffmpeg, ffprobe and yt-dlp are installed, whether the
+wallpapers and music folders exist, and every link with a problem (a gone
+wallpaper, a missing music file), plus songs not measured or not downloaded.
+Exits 1 when it finds a problem, so scripts can use it too.""",
+        "examples": "wallsong doctor",
+    },
+    "completion": {
+        "synopsis": "completion SHELL",
+        "summary": "print tab completion for bash, fish or zsh",
+        "description": """\
+Prints a completion script for commands, options, help topics and files.
+Save it where your shell looks (examples), then open a new shell.""",
+        "examples": """\
+wallsong completion fish > ~/.config/fish/completions/wallsong.fish
+wallsong completion bash > ~/.local/share/bash-completion/completions/wallsong
+wallsong completion zsh > ~/.zfunc/_wallsong     # with ~/.zfunc in $fpath""",
     },
     "help": {
         "synopsis": "help [COMMAND | TOPIC]",

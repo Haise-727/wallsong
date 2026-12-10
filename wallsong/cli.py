@@ -9,7 +9,7 @@ import os
 import shutil
 import sys
 
-from . import __version__, helptext, media
+from . import __version__, completion, helptext, media, player
 from .store import Store, gain_for, music_label, music_problem, music_ref
 
 DEFAULT_WALLPAPERS = "~/Pictures/Wallpapers"
@@ -144,6 +144,18 @@ def cmd_scan(store, a):
         print(f"  dropped: {p}")
 
 
+def mpv_command(out, offset=0.0):
+    """The mpv command line that plays a resolve answer: audio only, looping, levelled."""
+    m = out["music"]
+    target = os.path.abspath(os.path.expanduser(m["path"])) if m["kind"] == "file" else m["url"]
+    start = float(out.get("start", 0.0)) + float(offset)
+    return ["mpv", "--no-video", "--loop-file=inf", "--really-quiet",
+            f"--audio-client-name={player.CLIENT}",
+            f"--start={start}", f"--volume={round(100 * float(out.get('volume', 1.0)))}",
+            *([f"--af=lavfi=[volume={out['gain']}dB]"] if "gain" in out else []),
+            f"--force-media-title={out['title']}", "--", target]
+
+
 def cmd_play(store, a):
     """A plain default player: mpv, audio only, looping. No ducking (front ends do that)."""
     out = store.resolve(a.paper)
@@ -152,13 +164,29 @@ def cmd_play(store, a):
         sys.exit(out.get("reason") or "no music for this wallpaper")
     if not shutil.which("mpv"):
         sys.exit("wallsong: mpv is needed to play")
-    m = out["music"]
-    target = os.path.expanduser(m["path"]) if m["kind"] == "file" else m["url"]
-    start = float(out.get("start", 0.0)) + float(a.offset)
-    os.execvp("mpv", ["mpv", "--no-video", "--loop-file=inf", "--really-quiet",
-                      f"--start={start}", f"--volume={round(100 * float(out.get('volume', 1.0)))}",
-                      *([f"--af=lavfi=[volume={out['gain']}dB]"] if "gain" in out else []),
-                      f"--force-media-title={out['title']}", "--", target])
+    cmd = mpv_command(out, a.offset)
+    os.execvp(cmd[0], cmd)
+
+
+def cmd_switch(store, a):
+    """The wallpaper changed: end the last song and play this one's in the background."""
+    out = store.resolve(a.paper)
+    store.save()
+    if out["status"] != "ok":
+        player.stop()
+        if "reason" in out:
+            print(out["reason"], file=sys.stderr)
+        sys.exit({"none": 1, "missing": 2}[out["status"]])
+    if not shutil.which("mpv"):
+        player.stop()
+        sys.exit("wallsong: mpv is needed to play")
+    # a video wallpaper kept running during the delay, so the music starts that much later
+    player.replace(mpv_command(out, a.offset + a.delay), a.delay)
+    print(f"playing {out['title']}" + (f" in {a.delay:g} s" if a.delay else ""))
+
+
+def cmd_stop(store, a):
+    print("stopped" if player.stop() else "nothing was playing")
 
 
 def _download(store, a, refs, where_for):
@@ -287,6 +315,68 @@ def cmd_level(store, a):
         print("nothing to measure" + ("" if a.again else " (every song is measured; --again measures them anew)"))
 
 
+def cmd_doctor(store, a):
+    """Check what wallsong needs and what is wrong with the links. Exit 1 on a problem."""
+    problems = 0
+    home = os.path.expanduser("~")
+    short = lambda p: p.replace(home, "~", 1) if p.startswith(home) else p
+    print(f"wallsong {__version__} on Python {sys.version.split()[0]}")
+
+    print("\nprograms:")
+    for prog, used_for, needed in (("mpv", "play, switch, URL playback", True),
+                                   ("ffmpeg", "extract, level", False),
+                                   ("ffprobe", "extract", False),
+                                   ("yt-dlp", "download, URL playback", False)):
+        where = shutil.which(prog)
+        state = "ok" if where else ("MISSING" if needed else "not installed")
+        problems += not where and needed
+        print(f"  {prog:9}{state:15}{used_for}")
+
+    print("\nfolders:")
+    walls = store.root
+    if os.path.isdir(walls):
+        n = sum(1 for _ in store.wallpapers())
+        print(f"  wallpapers  {short(walls)}  ({n} wallpapers)")
+    else:
+        problems += 1
+        print(f"  wallpapers  {short(walls)}  MISSING (use --wallpapers or WALLSONG_WALLPAPERS)")
+    music = os.path.expanduser(a.music_dir)
+    print(f"  music       {short(music)}" + ("" if os.path.isdir(music) else "  (not there yet)"))
+
+    papers, folders = len(store.papers), len(store.data["folders"])
+    print(f"\nlinks: {papers} wallpaper{'s' * (papers != 1)}, {folders} folder rule{'s' * (folders != 1)}")
+    broken, unmeasured, urls = [], 0, 0
+    for kind, key, rec in store.records():
+        name = rec.get("path", key) if kind == "paper" else ("every wallpaper" if key == "." else key + "/")
+        m = rec.get("music", {})
+        if kind == "paper" and not os.path.exists(store.abs(rec.get("path", ""))):
+            broken.append(f"{name}: the wallpaper is gone (`wallsong scan` drops or finds it)")
+        elif music_problem(m):
+            broken.append(f"{name}: {music_problem(m)}")
+        elif m.get("kind") == "url":
+            urls += 1
+        elif "lufs" not in rec:
+            unmeasured += 1
+    for line in broken:
+        print(f"  problem: {line}")
+    if unmeasured:
+        print(f"  {unmeasured} not measured yet: `wallsong level` makes them play equally loud")
+    if urls:
+        print(f"  {urls} play from the web: `wallsong download` keeps them working offline")
+    if not (broken or unmeasured or urls):
+        print("  all fine")
+    problems += len(broken)
+
+    pid = player.current()
+    print(f"\nplayer: {'running, PID ' + str(pid) if pid else 'not running'} (`switch` starts it)")
+    print(f"\n{problems} problem{'s' * (problems != 1)} found" if problems else "\nnothing wrong")
+    sys.exit(1 if problems else 0)
+
+
+def cmd_completion(parsers, a):
+    print(completion.script(a.shell, parsers))
+
+
 def cmd_help(parsers, a):
     what = a.topic
     if what is None:
@@ -343,6 +433,14 @@ def build_parser():
     s.add_argument("paper", metavar="PAPER")
     s.add_argument("--offset", type=float, default=0.0, metavar="S", help="seconds already elapsed")
 
+    s = command("switch", cmd_switch)
+    s.add_argument("paper", metavar="PAPER")
+    s.add_argument("--offset", type=float, default=0.0, metavar="S", help="seconds already elapsed")
+    s.add_argument("--delay", type=float, default=0.0, metavar="S",
+                   help="wait this long first; a newer switch in the meantime cancels it")
+
+    command("stop", cmd_stop)
+
     s = command("download", cmd_download)
     s.add_argument("paper", nargs="*", metavar="PAPER", help="wallpapers or folders (default: every URL link)")
 
@@ -357,6 +455,11 @@ def build_parser():
     s = command("level", cmd_level)
     s.add_argument("paper", nargs="*", metavar="PAPER", help="wallpapers or folders (default: every link)")
     s.add_argument("--again", action="store_true", help="measure songs that were measured before too")
+
+    command("doctor", cmd_doctor)
+
+    s = command("completion", None)
+    s.add_argument("shell", choices=completion.SHELLS, metavar="SHELL", help=" or ".join(completion.SHELLS))
 
     s = command("help", None)
     s.add_argument("topic", nargs="?", metavar="COMMAND|TOPIC")
@@ -377,8 +480,8 @@ def main(argv=None):
     if a.cmd is None:                               # plain `wallsong`: the list
         print(helptext.overview())
         return
-    if a.cmd == "help":
-        cmd_help(parsers, a)
+    if a.cmd in ("help", "completion"):            # these need the parsers, not the store
+        (cmd_help if a.cmd == "help" else cmd_completion)(parsers, a)
         return
     a.fn(Store(a.wallpapers), a)
 

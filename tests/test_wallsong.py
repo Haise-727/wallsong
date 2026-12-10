@@ -5,10 +5,11 @@ import shutil
 import stat
 import subprocess
 import tempfile
+import time
 import unittest
 from contextlib import redirect_stdout, redirect_stderr
 
-from wallsong import helptext, media
+from wallsong import completion, helptext, media, player
 from wallsong.cli import main
 from wallsong.fingerprint import fingerprint
 from wallsong.store import Store
@@ -257,6 +258,124 @@ printf 'Song Title\t%s\n' "$dir/Song Title.opus"
         code, _, err = self.run_cli("--music", self.music, "link", self.paper, "https://x/y", "--download")
         self.assertEqual(code, 0, err)
         self.assertEqual(self.store().resolve(self.paper)["music"]["kind"], "file")
+
+
+class FakeMpv(Base):
+    """mpv is replaced by a stand-in that logs its arguments and waits to be stopped."""
+
+    def setUp(self):
+        super().setUp()
+        bindir = os.path.join(self.tmp, "bin")
+        self.log = os.path.join(self.tmp, "mpv.log")
+        os.makedirs(bindir)
+        fake = os.path.join(bindir, "mpv")
+        with open(fake, "w") as f:
+            f.write(f"""#!/bin/sh
+# Stand-in for mpv: log the arguments, then wait (and stop when told to).
+echo "$*" >> {self.log}
+trap 'kill $! 2>/dev/null; exit 0' TERM
+sleep 30 & wait
+""")
+        os.chmod(fake, os.stat(fake).st_mode | stat.S_IEXEC)
+        self.old_env = {k: os.environ.get(k) for k in ("PATH", "XDG_RUNTIME_DIR")}
+        os.environ["PATH"] = bindir + os.pathsep + os.environ["PATH"]
+        os.environ["XDG_RUNTIME_DIR"] = os.path.join(self.tmp, "run")
+        os.makedirs(os.environ["XDG_RUNTIME_DIR"])
+        self.other = write(os.path.join(self.walls, "Other.jpg"), b"other" * 500)
+        self.other_song = write(os.path.join(self.music, "Other.m4a"), b"other song")
+
+    def tearDown(self):
+        player.stop()
+        for k, v in self.old_env.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+        super().tearDown()
+
+    def plays(self, wait=0.6):
+        """The songs the fake mpv was started with, after WAIT seconds."""
+        time.sleep(wait)
+        if not os.path.exists(self.log):
+            return []
+        with open(self.log) as f:
+            return [os.path.basename(line.split(" -- ")[-1].strip()) for line in f]
+
+
+class SwitchTests(FakeMpv):
+    def test_switch_plays_in_the_background_and_stop_ends_it(self):
+        self.run_cli("link", self.paper, self.song)
+        code, out, _ = self.run_cli("switch", self.paper)
+        self.assertEqual((code, out.strip()), (0, "playing Lunatic"))
+        self.assertEqual(self.plays(), ["Lunatic.m4a"])
+        pid = player.current()
+        self.assertIsNotNone(pid)
+        self.assertEqual(self.run_cli("stop")[1].strip(), "stopped")
+        time.sleep(0.3)
+        self.assertFalse(os.path.exists(f"/proc/{pid}") and player.current())
+        self.assertEqual(self.run_cli("stop")[1].strip(), "nothing was playing")
+
+    def test_a_wallpaper_without_music_stops_the_last_song(self):
+        self.run_cli("link", self.paper, self.song)
+        self.run_cli("switch", self.paper)
+        self.plays()
+        self.assertEqual(self.run_cli("switch", self.other)[0], 1)
+        self.assertIsNone(player.current())
+
+    def test_quick_switches_with_a_delay_play_only_the_last(self):
+        self.run_cli("link", self.paper, self.song)
+        self.run_cli("link", self.other, self.other_song)
+        for paper in (self.paper, self.other, self.paper, self.other):
+            self.run_cli("switch", paper, "--delay", "0.5")
+        self.assertEqual(self.plays(1.2), ["Other.m4a"])
+
+    def test_the_delay_is_added_to_the_start(self):
+        self.run_cli("link", self.paper, self.song, "--start", "10")
+        self.run_cli("switch", self.paper, "--offset", "2", "--delay", "0.2")
+        self.plays()
+        with open(self.log) as f:
+            self.assertIn("--start=12.2", f.read())
+
+
+class DoctorTests(FakeMpv):
+    def test_all_fine(self):
+        self.run_cli("link", self.paper, self.song)
+        code, out, _ = self.run_cli("--music", self.music, "doctor")
+        self.assertEqual(code, 0, out)
+        self.assertIn("(2 wallpapers)", out)
+        self.assertIn("nothing wrong", out)
+
+    def test_problems_are_named_and_exit_1(self):
+        self.run_cli("link", self.paper, self.song)
+        os.remove(self.song)
+        code, out, _ = self.run_cli("doctor")
+        self.assertEqual(code, 1)
+        self.assertIn("problem: Arknights/W.jpg: music file not found", out)
+        code, out, _ = self.run_cli("--wallpapers", os.path.join(self.tmp, "nowhere"), "doctor")
+        self.assertIn("MISSING", out)
+
+
+class CompletionTests(Base):
+    def test_every_shell_lists_every_command(self):
+        for shell in completion.SHELLS:
+            code, out, _ = self.run_cli("completion", shell)
+            self.assertEqual(code, 0)
+            for name in helptext.COMMANDS:
+                self.assertIn(name, out, f"{shell}: {name}")
+
+    @unittest.skipUnless(shutil.which("bash"), "bash is needed")
+    def test_bash_script_parses(self):
+        script = self.run_cli("completion", "bash")[1]
+        self.assertEqual(subprocess.run(["bash", "-n"], input=script, text=True).returncode, 0)
+
+    @unittest.skipUnless(shutil.which("fish"), "fish is needed")
+    def test_fish_script_completes(self):
+        script = os.path.join(self.tmp, "wallsong.fish")
+        with open(script, "w") as f:
+            f.write(self.run_cli("completion", "fish")[1])
+        out = subprocess.run(["fish", "--no-config", "-c", f"source {script}; complete -C 'wallsong li'"],
+                             capture_output=True, text=True).stdout
+        self.assertEqual([line.split("\t")[0] for line in out.splitlines()], ["link", "list"])
 
 
 @unittest.skipUnless(HAVE_FFMPEG, "ffmpeg and ffprobe are needed")

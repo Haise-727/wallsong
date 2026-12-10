@@ -1,0 +1,18 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "wallsong"
+version = "0.1.0"
+description = "Remember which music belongs to which wallpaper, even after you move or edit it"
+license = {text = "MIT"}
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = []          # deliberately none: it shells out to mpv, ffmpeg and yt-dlp
+
+[project.scripts]
+wallsong = "wallsong.cli:main"
+
+[tool.setuptools]
+packages = ["wallsong"]

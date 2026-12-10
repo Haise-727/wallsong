@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+# Run wallsong from a checkout, from any directory.
+# Uses the system python on purpose: `python3` on PATH can be an active project
+# virtualenv, and wallsong must not depend on whichever one is active.
+here="$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)"
+PYTHONPATH="$here${PYTHONPATH:+:$PYTHONPATH}" exec /usr/bin/python3 -m wallsong "$@"

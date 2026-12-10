@@ -138,8 +138,9 @@ class Store:
                 return fp, self._rekey(key, fp, rel), "path"
         gone = [k for k, r in self.papers.items()
                 if r.get("name") == name and not os.path.exists(self.abs(r.get("path", "")))]
-        if len(gone) == 1:
-            return fp, self._rekey(gone[0], fp, rel), "name"
+        key = _one_by_folder(gone, lambda k: self.papers[k].get("path", ""), rel)
+        if key is not None:
+            return fp, self._rekey(key, fp, rel), "name"
         return fp, None, None
 
     def folder_rule(self, paper):
@@ -245,8 +246,22 @@ class Store:
         return out
 
     def wallpapers(self):
-        """Every wallpaper file in the collection (absolute paths)."""
+        """Every wallpaper file in the collection (absolute paths).
+
+        Symlinked folders are followed (a folder linked in from another drive is
+        part of the collection), each real folder once, so a link loop ends.
+        """
+        seen = set()
         for dirpath, dirs, files in os.walk(self.root, followlinks=True):
+            try:
+                st = os.stat(dirpath)
+            except OSError:
+                dirs[:] = []
+                continue
+            if (st.st_dev, st.st_ino) in seen:
+                dirs[:] = []
+                continue
+            seen.add((st.st_dev, st.st_ino))
             dirs[:] = [d for d in dirs if d not in SKIP_DIRS]
             for n in files:
                 if is_wallpaper(n):
@@ -264,7 +279,7 @@ class Store:
             rel = os.path.relpath(full, self.root)
             found[fp] = rel
             by_rel[rel] = fp
-        report = {"kept": 0, "moved": 0, "rekeyed": 0, "dropped": []}
+        report = {"kept": 0, "moved": 0, "rekeyed": 0, "dropped": [], "unsure": []}
         claimed = set()
         for key in list(self.papers):
             rec = self.papers[key]
@@ -285,7 +300,10 @@ class Store:
             if new is None:
                 same = [fp for fp, rel in found.items()
                         if os.path.basename(rel) == rec.get("name") and fp not in self.papers]
-                new = same[0] if len(same) == 1 else None
+                new = _one_by_folder(same, found.get, rec.get("path", ""))
+                if new is None and len(same) > 1:    # several could be it: keep the link, ask
+                    report["unsure"].append(rec.get("path"))
+                    continue
             if new is not None and new not in self.papers and new not in claimed:
                 self._rekey(key, new, found[new])
                 claimed.add(new)
@@ -295,3 +313,18 @@ class Store:
                 del self.papers[key]
                 self.dirty = True
         return report
+
+
+def _one_by_folder(candidates, path_of, rel):
+    """The one candidate that can be meant, or None.
+
+    One candidate is it. Several (the same file name in several folders) are narrowed
+    to the one whose folder has the same name as REL's ("Live/Genshin/cover.jpg" moved
+    to "Games/Genshin/" still matches "Genshin"); if that still is not exactly one,
+    nobody is picked: a wrong song is worse than none.
+    """
+    if len(candidates) == 1:
+        return candidates[0]
+    folder = os.path.basename(os.path.dirname(rel))
+    near = [c for c in candidates if os.path.basename(os.path.dirname(path_of(c))) == folder]
+    return near[0] if len(near) == 1 else None

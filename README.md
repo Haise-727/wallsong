@@ -244,6 +244,9 @@ and links but leaves the video as it is.
 Originals go to ~/.local/share/wallsong/originals/<folder>/ unless --backup
 says otherwise; delete them once you have listened to the results.
 --dry-run only reports what would happen.
+
+The video file is rewritten, so a folder kept in git or a sync service sees
+it change. If a step fails, the video stays as it was and nothing is linked.
 ```
 
 ```sh
@@ -316,6 +319,10 @@ wallpaper's path and file name as hints. A wallpaper is found by:
   2. the same path          edited in place: re-keyed to the new fingerprint
   3. the same file name     edited and moved: re-keyed, when exactly one
                             record whose wallpaper is gone has that name
+                            (several: the one from a folder of the same
+                            name; still several: none, never a guess)
+
+`scan` keeps a link it cannot place for sure and says so ("kept, unsure").
 
 The old key is deleted when a record is re-keyed, so nothing piles up. The
 music is referenced by path or URL and is not fingerprinted.

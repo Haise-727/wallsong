@@ -157,6 +157,60 @@ class StoreTests(Base):
         self.assertEqual(s.scan()["dropped"], [])
 
 
+class SameNameTests(Base):
+    """Edited and moved wallpapers that share a file name with others."""
+
+    def link_at(self, rel, data, song):
+        p = write(os.path.join(self.walls, rel), data)
+        self.run_cli("link", p, song)
+        return p
+
+    def test_resolve_prefers_the_folder_of_the_same_name(self):
+        other = write(os.path.join(self.music, "Other.m4a"), b"other")
+        g = self.link_at("Live/Genshin/cover.jpg", b"genshin" * 500, self.song)
+        a = self.link_at("Live/Arknights/cover.jpg", b"arknights" * 500, other)
+        os.remove(g); os.remove(a)
+        moved = write(os.path.join(self.walls, "Games", "Genshin", "cover.jpg"), b"genshin, edited" * 500)
+        res = self.store().resolve(moved)
+        self.assertEqual((res["status"], res["found_by"]), ("ok", "name"))
+        self.assertEqual(os.path.basename(res["music"]["path"]), "Lunatic.m4a")
+
+    def test_resolve_never_guesses(self):
+        other = write(os.path.join(self.music, "Other.m4a"), b"other")
+        linked = [self.link_at(f"Live/{folder}/cover.jpg", folder.encode() * 500, song)
+                  for folder, song in (("Genshin", self.song), ("Arknights", other))]
+        for p in linked:                                    # both move away at once
+            os.remove(p)
+        elsewhere = write(os.path.join(self.walls, "Misc", "cover.jpg"), b"new" * 500)
+        self.assertEqual(self.store().resolve(elsewhere)["status"], "none")
+
+    def test_scan_keeps_a_link_it_cannot_place(self):
+        g = self.link_at("Live/Genshin/cover.jpg", b"genshin" * 500, self.song)
+        os.remove(g)
+        write(os.path.join(self.walls, "A", "cover.jpg"), b"one" * 500)
+        write(os.path.join(self.walls, "B", "cover.jpg"), b"two" * 500)
+        report = self.store().scan()
+        self.assertEqual((report["unsure"], report["dropped"]), (["Live/Genshin/cover.jpg"], []))
+        code, out, _ = self.run_cli("scan")
+        self.assertIn("kept, unsure: Live/Genshin/cover.jpg", out)
+        self.assertEqual(len(self.store().papers), 1)       # the unsure one is still there
+
+    def test_scan_picks_the_folder_of_the_same_name(self):
+        g = self.link_at("Live/Genshin/cover.jpg", b"genshin" * 500, self.song)
+        os.remove(g)
+        write(os.path.join(self.walls, "Games", "Genshin", "cover.jpg"), b"edited" * 500)
+        write(os.path.join(self.walls, "Games", "Arknights", "cover.jpg"), b"another" * 500)
+        report = self.store().scan()
+        self.assertEqual((report["rekeyed"], report["unsure"]), (1, []))
+        res = self.store().resolve(os.path.join(self.walls, "Games", "Genshin", "cover.jpg"))
+        self.assertEqual(res["status"], "ok")
+
+    def test_a_symlink_loop_is_walked_once(self):
+        os.symlink(self.walls, os.path.join(self.walls, "Arknights", "loop"))
+        papers = list(self.store().wallpapers())
+        self.assertEqual([os.path.basename(p) for p in papers], ["W.jpg"])
+
+
 class CliTests(Base):
     def test_exit_codes(self):
         self.assertEqual(self.run_cli("resolve", self.paper)[0], 1)
@@ -378,8 +432,7 @@ class CompletionTests(Base):
         self.assertEqual([line.split("\t")[0] for line in out.splitlines()], ["link", "list"])
 
 
-@unittest.skipUnless(HAVE_FFMPEG, "ffmpeg and ffprobe are needed")
-class ExtractTests(Base):
+class Videos(Base):
     def video(self, rel, audio):
         """A one second test video: audio is "tone", "silence" or None.
 
@@ -393,9 +446,12 @@ class ExtractTests(Base):
         if audio:
             src = "sine=frequency=440:duration=1" if audio == "tone" else "anullsrc=r=44100:cl=mono"
             cmd += ["-f", "lavfi", "-i", src, "-shortest", "-c:a", "aac"]
-        subprocess.run(cmd + ["-c:v", "libx264", "-pix_fmt", "yuv420p", path], check=True)
+        subprocess.run(cmd + ["-nostdin", "-c:v", "libx264", "-pix_fmt", "yuv420p", path], check=True)
         return path
 
+
+@unittest.skipUnless(HAVE_FFMPEG, "ffmpeg and ffprobe are needed")
+class ExtractTests(Videos):
     def test_extract_tone_silence_and_none(self):
         tone = self.video("Live/Arknights/Lunatic.mp4", "tone")
         quiet = self.video("Live/Arknights/Quiet.mp4", "silence")
@@ -459,6 +515,77 @@ class ExtractTests(Base):
         self.assertIsNotNone(media.audio_codec(tone))
         self.assertEqual(self.store().resolve(tone)["status"], "ok")
         self.assertFalse(os.path.exists(os.path.join(self.walls, ".wallsong", "originals")))
+
+
+@unittest.skipUnless(HAVE_FFMPEG, "ffmpeg and ffprobe are needed")
+class ExtractFailureTests(Videos):
+    """Whatever goes wrong, the video stays as it was and nothing half done is left."""
+
+    def setUp(self):
+        super().setUp()
+        self.vid = self.video("Live/Other/Song.mp4", "tone")
+        with open(self.vid, "rb") as f:
+            self.before = f.read()
+        self.backups = os.path.join(self.tmp, "originals")
+
+    def unchanged(self):
+        with open(self.vid, "rb") as f:
+            self.assertEqual(f.read(), self.before)
+        self.assertEqual(self.store().resolve(self.vid)["status"], "none")
+        songs = os.path.join(self.music, "Wallpaper music", "Other")    # where extract puts it
+        left = os.listdir(songs) if os.path.isdir(songs) else []
+        self.assertEqual(left, [], "a song was left behind")
+        self.assertEqual([f for f in os.listdir(os.path.dirname(self.vid)) if "wallsong-strip" in f], [])
+
+    @unittest.skipIf(os.geteuid() == 0, "root ignores permissions")
+    def test_a_folder_it_cannot_write(self):
+        folder = os.path.dirname(self.vid)
+        os.chmod(folder, 0o555)
+        try:
+            code, _, err = self.run_cli("--music", self.music, "extract", "--backup", self.backups, self.vid)
+        finally:
+            os.chmod(folder, 0o755)
+        self.assertEqual(code, 1)
+        self.assertIn("the video is unchanged", err)
+        self.unchanged()
+
+    @unittest.skipIf(os.geteuid() == 0, "root ignores permissions")
+    def test_a_backup_folder_it_cannot_write(self):
+        os.makedirs(self.backups)
+        os.chmod(self.backups, 0o555)
+        try:
+            code, _, _ = self.run_cli("--music", self.music, "extract", "--backup", self.backups, self.vid)
+        finally:
+            os.chmod(self.backups, 0o755)
+        self.assertEqual(code, 1)
+        self.unchanged()
+
+    def test_the_final_swap_failing_puts_the_original_back(self):
+        from unittest import mock
+        with mock.patch("wallsong.media.os.replace", side_effect=OSError("disk said no")):
+            code, _, err = self.run_cli("--music", self.music, "extract", "--backup", self.backups, self.vid)
+        self.assertEqual(code, 1)
+        self.unchanged()
+        self.assertEqual([f for _, _, fs in os.walk(self.backups) for f in fs], [])
+
+    def test_an_existing_backup_is_not_overwritten(self):
+        old = write(os.path.join(self.backups, "Live", "Other", "Song.mp4"), b"an older original")
+        code, _, err = self.run_cli("--music", self.music, "extract", "--backup", self.backups, self.vid)
+        self.assertEqual(code, 0, err)
+        with open(old, "rb") as f:
+            self.assertEqual(f.read(), b"an older original")
+        with open(os.path.join(self.backups, "Live", "Other", "Song (2).mp4"), "rb") as f:
+            self.assertEqual(f.read(), self.before)
+
+    def test_a_leftover_from_an_interrupted_run_and_running_twice(self):
+        write(os.path.join(os.path.dirname(self.vid), ".Song.wallsong-strip.mp4"), b"half written")
+        args = ("--music", self.music, "extract", "--backup", self.backups, self.vid)
+        self.assertEqual(self.run_cli(*args)[0], 0)
+        self.assertEqual([f for f in os.listdir(os.path.dirname(self.vid)) if f.startswith(".")], [])
+        code, out, _ = self.run_cli(*args)                # again: nothing left to do
+        self.assertEqual(code, 0)
+        self.assertIn("no sound track, left alone", out)
+        self.assertEqual(self.store().resolve(self.vid)["status"], "ok")
 
 
 class ReadmeTests(unittest.TestCase):

@@ -114,7 +114,12 @@ def strip_audio(video, backup_dir=None):
             os.makedirs(backup_dir, exist_ok=True)
             backup = unique_path(os.path.join(backup_dir, name))
             shutil.move(video, backup)
-        os.replace(tmp, video)
+        try:
+            os.replace(tmp, video)
+        except OSError:
+            if backup:                              # put the original back where it was
+                shutil.move(backup, video)
+            raise
         return backup
     finally:
         if os.path.exists(tmp):

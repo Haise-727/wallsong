@@ -142,6 +142,8 @@ def cmd_scan(store, a):
           f"dropped {len(report['dropped'])}" + (" (dry run, nothing saved)" if a.dry_run else ""))
     for p in report["dropped"]:
         print(f"  dropped: {p}")
+    for p in report["unsure"]:
+        print(f"  kept, unsure: {p} (several files have its name; link the right one again)")
 
 
 def mpv_command(out, offset=0.0):
@@ -261,8 +263,13 @@ def cmd_extract(store, a):
             backup = None
             if not a.keep_audio:
                 rel_dir = os.path.dirname(name) if not os.path.isabs(name) else ""
-                backup = media.strip_audio(
-                    video, os.path.join(backup_root, rel_dir) if backup_root else None)
+                try:
+                    backup = media.strip_audio(
+                        video, os.path.join(backup_root, rel_dir) if backup_root else None)
+                except (RuntimeError, OSError):
+                    if song and os.path.exists(song):   # not linked: do not leave it behind
+                        os.remove(song)
+                    raise
             if song:
                 rec = store.link(video, song)       # after the strip: the new fingerprint
                 rec.update(measure(rec["music"]))
@@ -273,8 +280,8 @@ def cmd_extract(store, a):
             elif not a.keep_audio:
                 parts.append("sound removed")
             print(f"{name}: " + ", ".join(parts))
-        except (media.ToolMissing, RuntimeError) as e:
-            print(f"{name}: failed: {e}", file=sys.stderr)
+        except (media.ToolMissing, RuntimeError, OSError) as e:
+            print(f"{name}: failed, the video is unchanged: {e}", file=sys.stderr)
             store.save()
             sys.exit(1)
 

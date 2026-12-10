@@ -1,0 +1,39 @@
+# Runs the tests on every supported Python, and checks that the package builds,
+# installs and runs.
+name: tests
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.11", "3.12", "3.13", "3.14"]
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Programs the tests use (extract needs ffmpeg, completion tests use fish)
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg fish
+      - run: python -m unittest discover -s tests -v
+      - name: README matches the help text
+        run: python tools/readme.py --check
+
+  package:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - run: python -m pip install build
+      - run: python -m build
+      - name: The wheel installs and runs
+        run: |
+          python -m pip install dist/*.whl
+          cd /tmp && wallsong --version && wallsong help switch > /dev/null

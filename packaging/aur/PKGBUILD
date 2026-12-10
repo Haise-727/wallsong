@@ -1,0 +1,40 @@
+# Maintainer: Haise-727
+# The AUR copy of this file lives in its own git repo (ssh://aur@aur.archlinux.org/wallsong.git);
+# docs/releasing.md says how to update it for a new version.
+pkgname=wallsong
+pkgver=0.5.0
+pkgrel=1
+pkgdesc="Remember which music belongs to which wallpaper, even after you move or edit it"
+arch=('any')
+url="https://github.com/Haise-727/wallsong"
+license=('MIT')
+depends=('python')
+makedepends=('python-build' 'python-installer' 'python-setuptools' 'python-wheel')
+optdepends=('mpv: play the music'
+            'ffmpeg: move sound out of video wallpapers, level loudness'
+            'yt-dlp: download songs, play links')
+source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
+sha256sums=('SKIP')
+
+build() {
+    cd "$pkgname-$pkgver"
+    python -m build --wheel --no-isolation
+    for shell in bash fish zsh; do
+        PYTHONPATH=. python -m wallsong completion "$shell" > "completion.$shell"
+    done
+}
+
+check() {
+    cd "$pkgname-$pkgver"
+    python -m unittest discover -s tests
+}
+
+package() {
+    cd "$pkgname-$pkgver"
+    python -m installer --destdir="$pkgdir" dist/*.whl
+    install -Dm644 completion.bash "$pkgdir/usr/share/bash-completion/completions/wallsong"
+    install -Dm644 completion.fish "$pkgdir/usr/share/fish/vendor_completions.d/wallsong.fish"
+    install -Dm644 completion.zsh "$pkgdir/usr/share/zsh/site-functions/_wallsong"
+    install -Dm644 docs/hooks.md "$pkgdir/usr/share/doc/$pkgname/hooks.md"
+    install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+}

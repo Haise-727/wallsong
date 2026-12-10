@@ -1,0 +1,200 @@
+"""Help for every command and topic.
+
+One source for `wallsong help`, `wallsong help <command>`, `wallsong <command> -h`
+and the README, so the three never disagree. Each command has a one line summary,
+a synopsis for the command list, a longer description and examples.
+"""
+import re
+
+OVERVIEW = """\
+wallsong remembers which music belongs to which wallpaper.
+
+Links live in <wallpapers>/.wallsong/links.json. A wallpaper is recognised by a
+fingerprint of its content, so it keeps its music when you move or rename it."""
+
+COMMANDS = {
+    "link": {
+        "synopsis": "link PAPER... MUSIC [--start S] [--volume V] [--title T] [--download]",
+        "summary": "give wallpapers (or a folder) their music",
+        "description": """\
+MUSIC is a file or an http(s) URL. Every PAPER gets the same music and any
+music it had before is replaced. A PAPER that is a folder gets a folder rule:
+its wallpapers without music of their own play it.
+
+A URL is played straight from the web unless you add --download, which saves
+the audio with yt-dlp into <music>/Wallpaper music/<folder>/ and links that
+file instead (see `wallsong help download`).""",
+        "examples": """\
+wallsong link ~/Pictures/Wallpapers/Arknights/W.jpg ~/Music/Lunatic.m4a
+wallsong link Arknights/*.jpg ~/Music/Arknights/theme.opus --start 12
+wallsong link ~/Pictures/Wallpapers/Arknights "https://youtu.be/..." --download""",
+    },
+    "unlink": {
+        "synopsis": "unlink PAPER...",
+        "summary": "remove the music of wallpapers (or a folder rule)",
+        "description": """\
+The wallpaper is found the same way as everywhere else, so this works after a
+move or an edit too. The music file itself is never touched.""",
+        "examples": "wallsong unlink ~/Pictures/Wallpapers/Arknights/W.jpg",
+    },
+    "resolve": {
+        "synopsis": "resolve PAPER [--json]",
+        "summary": "what should play for a wallpaper",
+        "description": """\
+Prints the music file or URL. Exit status: 0 there is music, 1 no music
+(silence is the right answer), 2 the music is linked but missing (a deleted
+file, an unknown reference). Front ends should use --json; see
+`wallsong help json`.
+
+If the wallpaper was moved or edited, its record is updated on the way.""",
+        "examples": """\
+wallsong resolve ~/Pictures/Wallpapers/Arknights/W.jpg
+wallsong resolve --json "$wallpaper\"""",
+    },
+    "list": {
+        "synopsis": "list [--json]",
+        "summary": "every link and folder rule, problems marked (!)",
+        "description": """\
+(!) means the wallpaper is gone or the music file is missing. Run
+`wallsong scan` after reorganising your wallpapers to fix what can be fixed.""",
+        "examples": "wallsong list\nwallsong list --json | jq '.papers[] | select(.problem)'",
+    },
+    "scan": {
+        "synopsis": "scan [--dry-run]",
+        "summary": "follow moved or edited wallpapers, drop gone ones",
+        "description": """\
+Walks the whole wallpapers folder (skipping .wallsong and "low res"). Records
+of moved wallpapers get their new path, edited ones get their new fingerprint,
+and records whose wallpaper cannot be found any more are dropped. --dry-run
+prints the report without saving anything. See `wallsong help matching`.""",
+        "examples": "wallsong scan --dry-run\nwallsong scan",
+    },
+    "play": {
+        "synopsis": "play PAPER [--offset S]",
+        "summary": "play a wallpaper's music with mpv (plain, loops)",
+        "description": """\
+A simple default player: audio only, looping, at the record's volume, from
+its start point plus --offset (seconds the wallpaper has already been shown,
+or a video wallpaper's current time). It does not fade or duck; front ends
+that want that run their own player from `resolve --json`.""",
+        "examples": "wallsong play ~/Pictures/Wallpapers/Arknights/W.jpg --offset 3",
+    },
+    "download": {
+        "synopsis": "download [PAPER...]",
+        "summary": "save linked URLs as local files (yt-dlp)",
+        "description": """\
+Downloads the music of the given wallpapers or folders, or of every link that
+is still a URL when none are given. The best audio is saved without
+re-encoding into <music>/Wallpaper music/<folder>/, named after its title.
+Every record that used the URL then points at the file; the URL is kept as
+"source" so it can be fetched again.""",
+        "examples": "wallsong download\nwallsong download ~/Pictures/Wallpapers/Arknights/W.jpg",
+    },
+    "extract": {
+        "synopsis": "extract VIDEO... [--keep-audio] [--backup DIR | --no-backup] [--dry-run]",
+        "summary": "move a video's own sound into a linked music file",
+        "description": """\
+For each video with a sound track:
+  1. the track is copied (no re-encode) to <music>/Wallpaper music/<folder>/,
+  2. the sound is removed from the video (the original moves to the backup
+     folder first),
+  3. the video is linked to the new file.
+
+A track that is silent (loudest moment under -50 dB) is only removed, with
+nothing to keep. A video without sound is left alone. --keep-audio copies
+and links but leaves the video as it is.
+
+Originals go to ~/.local/share/wallsong/originals/<folder>/ unless --backup
+says otherwise; delete them once you have listened to the results.
+--dry-run only reports what would happen.""",
+        "examples": """\
+wallsong extract --dry-run ~/Pictures/Wallpapers/Live/*/*.mp4
+wallsong extract ~/Pictures/Wallpapers/Live/Arknights/Lunatic.mp4""",
+    },
+    "help": {
+        "synopsis": "help [COMMAND | TOPIC]",
+        "summary": "this list, or the full help of a command or topic",
+        "description": "Without an argument, lists every command and topic.",
+        "examples": "wallsong help link\nwallsong help json",
+    },
+}
+
+TOPICS = {
+    "matching": ("how wallpapers are recognised after a move or an edit", """\
+Every record is keyed by the wallpaper's fingerprint: sha1 of the file size
+plus its first and last MB (16 hex characters). The record also keeps the
+wallpaper's path and file name as hints. A wallpaper is found by:
+
+  1. the same fingerprint   moved or renamed: the path hint is updated
+  2. the same path          edited in place: re-keyed to the new fingerprint
+  3. the same file name     edited and moved: re-keyed, when exactly one
+                            record whose wallpaper is gone has that name
+
+The old key is deleted when a record is re-keyed, so nothing piles up. The
+music is referenced by path or URL and is not fingerprinted."""),
+
+    "folders": ("folder rules: one song for a whole folder", """\
+`wallsong link <folder> <music>` gives a folder a rule. A wallpaper without a
+record of its own plays the rule of its deepest folder that has one, so a rule
+on "Arknights" covers "Arknights/Event/x.jpg" unless "Arknights/Event" has its
+own. Folder rules only work inside the wallpapers folder. `resolve` reports
+"source": "folder" when a rule was used."""),
+
+    "json": ("the JSON that front ends read", """\
+`resolve --json PAPER` prints one object:
+
+  {"status": "ok" | "none" | "missing",
+   "music": {"kind": "file", "path": "~/Music/x.m4a"}
+            or {"kind": "url", "url": "https://...", "title": "..."},
+   "title": "name to show",
+   "source": "paper" | "folder",
+   "start": 0.0,           seconds to skip at the start of the music
+   "volume": 1.0,          1.0 is unchanged
+   "found_by": "moved" | "path" | "name",   only when the record was updated
+   "reason": "..."}        only for "missing" (and a gone wallpaper)
+
+"none" has no music key. File paths may start with ~. The exit status matches
+the status (0, 1, 2).
+
+`list --json` prints {"papers": [...], "folders": {...}}; each paper has
+fingerprint, path, exists, music, problem, start and volume."""),
+
+    "files": ("where wallsong keeps things", """\
+<wallpapers>/.wallsong/links.json     the links (paths relative to <wallpapers>)
+~/.local/share/wallsong/originals/    videos as they were before `extract`
+<music>/Wallpaper music/<folder>/     downloaded and extracted music
+
+<wallpapers> is ~/Pictures/Wallpapers unless --wallpapers or WALLSONG_WALLPAPERS
+says otherwise; <music> is ~/Music unless --music or WALLSONG_MUSIC does. Moving
+the whole wallpapers folder keeps every link.
+
+Needs Python 3.11+. Uses mpv (play), ffmpeg (extract) and yt-dlp (download and
+URL playback) when they are installed; nothing else."""),
+}
+
+
+def short(synopsis):
+    """A synopsis without its [--options], for the command list."""
+    return re.sub(r"\s*\[-[^\]]*\]", "", synopsis)
+
+
+def overview():
+    """The text for `wallsong`, `wallsong help` and `wallsong -h`."""
+    width = max(len(short(c["synopsis"])) for c in COMMANDS.values()) + 3
+    lines = [OVERVIEW, "", "usage: wallsong [--wallpapers DIR] [--music DIR] COMMAND ...", "", "commands:"]
+    for c in COMMANDS.values():
+        lines.append(f"  {short(c['synopsis']):{width}}{c['summary']}")
+    lines += ["", "topics (wallsong help TOPIC):"]
+    for name, (summary, _) in TOPICS.items():
+        lines.append(f"  {name:{width}}{summary}")
+    lines += ["", "options:",
+              f"  {'--wallpapers DIR':{width}}wallpapers folder (default ~/Pictures/Wallpapers)",
+              f"  {'--music DIR':{width}}music folder (default ~/Music)",
+              f"  {'--version':{width}}print the version",
+              "", "Run `wallsong help COMMAND` for its options and examples."]
+    return "\n".join(lines)
+
+
+def topic(name):
+    summary, text = TOPICS[name]
+    return f"wallsong help {name}: {summary}\n\n{text}"

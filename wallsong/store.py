@@ -11,6 +11,9 @@ folder) and file name as hints, so a wallpaper can still be found after it chang
 
 Re-keying deletes the old key, so stale links clean themselves up. `scan` does the same
 for the whole collection and drops records whose wallpaper no longer exists.
+
+A folder can have a rule too ("folders", keyed by its path relative to the collection).
+A wallpaper without a record of its own uses the rule of its deepest folder that has one.
 """
 import datetime
 import json
@@ -136,28 +139,67 @@ class Store:
             folder = os.path.dirname(folder)
         return None
 
+    def folder_key(self, folder):
+        """A folder's key in "folders": its path relative to the collection."""
+        rel = self.rel(folder)
+        if os.path.isabs(rel):
+            raise ValueError(f"folder rules only work inside the wallpapers folder ({self.root})")
+        return rel
+
     # ------------------------------------------------------------------ edit
-    def link(self, paper, music, start=0.0, volume=1.0):
-        fp, old, _ = self.find(paper)
-        rec = {
-            "path": self.rel(paper),
-            "name": os.path.basename(paper),
+    @staticmethod
+    def _record(music, start, volume):
+        return {
             "music": music_ref(music) if isinstance(music, str) else music,
             "start": float(start),
             "volume": float(volume),
             "added": datetime.datetime.now().isoformat(timespec="seconds"),
         }
+
+    def link(self, paper, music, start=0.0, volume=1.0):
+        """Give PAPER its music, replacing any record it had. A folder gets a folder rule."""
+        if os.path.isdir(paper):
+            rec = self._record(music, start, volume)
+            self.data["folders"][self.folder_key(paper)] = rec
+            self.dirty = True
+            return rec
+        fp, _, _ = self.find(paper)
+        rec = {"path": self.rel(paper), "name": os.path.basename(paper),
+               **self._record(music, start, volume)}
         self.papers[fp] = rec
         self.dirty = True
         return rec
 
     def unlink(self, paper):
+        """Remove PAPER's record (or a folder's rule). False when there was none."""
+        if os.path.isdir(paper):
+            if self.data["folders"].pop(self.folder_key(paper), None) is None:
+                return False
+            self.dirty = True
+            return True
         fp, rec, _ = self.find(paper)
         if rec is None:
             return False
         del self.papers[fp]
         self.dirty = True
         return True
+
+    def records(self):
+        """Every record with a label: (kind, key, record), kind is "paper" or "folder"."""
+        for key, rec in self.papers.items():
+            yield "paper", key, rec
+        for key, rec in self.data["folders"].items():
+            yield "folder", key, rec
+
+    def replace_music(self, old, new):
+        """Point every record that plays OLD at NEW instead. Returns how many changed."""
+        n = 0
+        for _, _, rec in self.records():
+            if rec.get("music") == old:
+                rec["music"] = new
+                n += 1
+        self.dirty = self.dirty or n > 0
+        return n
 
     # ------------------------------------------------------------------ query
     def resolve(self, paper):
@@ -173,7 +215,7 @@ class Store:
         music = rec.get("music", {})
         out = {"music": music, "title": music_label(music), "source": source,
                "start": rec.get("start", 0.0), "volume": rec.get("volume", 1.0)}
-        if how:
+        if how and how != "fingerprint":            # only when the record was updated
             out["found_by"] = how
         problem = music_problem(music)
         out["status"] = "missing" if problem else "ok"

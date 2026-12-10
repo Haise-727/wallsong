@@ -223,7 +223,7 @@ class Store:
     def resolve(self, paper):
         """What should play for PAPER: status ok / none / missing."""
         if not os.path.isfile(paper):
-            return {"status": "none", "reason": "wallpaper not found"}
+            return {"status": "none", "reason": f"wallpaper not found: {paper}"}
         _, rec, how = self.find(paper)
         source = "paper"
         if rec is None:

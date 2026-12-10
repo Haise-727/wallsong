@@ -101,7 +101,7 @@ def cmd_resolve(store, a):
         _print_json(out)
     elif out["status"] == "ok":
         print(out["music"].get("path") or out["music"].get("url"))
-    elif out["status"] == "missing":
+    elif "reason" in out:                           # a missing song, or no such wallpaper
         print(out["reason"], file=sys.stderr)
     sys.exit({"ok": 0, "none": 1, "missing": 2}[out["status"]])
 
@@ -303,9 +303,9 @@ def cmd_help(parsers, a):
 def build_parser():
     p = argparse.ArgumentParser(prog="wallsong", add_help=False)   # -h is handled in main()
     p.add_argument("--version", action="version", version=f"wallsong {__version__}")
-    p.add_argument("--wallpapers", default=os.environ.get("WALLSONG_WALLPAPERS", DEFAULT_WALLPAPERS))
+    p.add_argument("--wallpapers", metavar="DIR", default=os.environ.get("WALLSONG_WALLPAPERS", DEFAULT_WALLPAPERS))
     # dest differs from link's MUSIC argument, which would otherwise overwrite it
-    p.add_argument("--music", dest="music_dir", default=os.environ.get("WALLSONG_MUSIC", DEFAULT_MUSIC))
+    p.add_argument("--music", dest="music_dir", metavar="DIR", default=os.environ.get("WALLSONG_MUSIC", DEFAULT_MUSIC))
     sub = p.add_subparsers(dest="cmd", metavar="COMMAND")
     parsers = {}
 

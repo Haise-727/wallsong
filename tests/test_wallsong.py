@@ -194,6 +194,11 @@ class CliTests(Base):
         self.assertEqual(self.run_cli("unlink", self.walls)[0], 0)
         self.assertEqual(self.store().resolve(top)["status"], "none")
 
+    def test_resolve_says_when_the_wallpaper_is_not_there(self):
+        code, out, err = self.run_cli("resolve", os.path.join(self.walls, "nope.jpg"))
+        self.assertEqual((code, out), (1, ""))
+        self.assertIn("wallpaper not found", err)
+
     def test_folder_rule_outside_the_collection_is_refused(self):
         code, _, err = self.run_cli("link", self.music, self.song)
         self.assertEqual(code, 1)

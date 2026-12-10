@@ -58,6 +58,13 @@ class FingerprintTests(Base):
 
 
 class StoreTests(Base):
+    def test_gain_is_capped_by_the_peak(self):
+        from wallsong.store import gain_for
+        self.assertIsNone(gain_for({}))
+        self.assertEqual(gain_for({"lufs": -8.0, "peak": 0.0}), -10.0)    # loud: down to -18
+        self.assertEqual(gain_for({"lufs": -34.5, "peak": -19.2}), 16.5)  # quiet: up, room left
+        self.assertEqual(gain_for({"lufs": -30.0, "peak": -3.0}), 2.0)    # the peak limits it
+
     def test_link_and_resolve_store_relative_paths(self):
         s = self.store()
         s.link(self.paper, self.song)
@@ -289,6 +296,27 @@ class ExtractTests(Base):
             del os.environ["XDG_DATA_HOME"]
             importlib.reload(cli)
         self.assertTrue(os.path.isfile(os.path.join(self.tmp, "data", "wallsong", "originals", "Live", "Other", "Song.mp4")))
+
+    def test_songs_are_measured_and_levelled(self):
+        tone = self.video("Live/Other/Song.mp4", "tone")
+        self.run_cli("--music", self.music, "extract", "--backup", os.path.join(self.tmp, "o"), tone)
+        res = self.store().resolve(tone)
+        self.assertIn("gain", res)                     # measured by extract
+        rec = next(iter(self.store().papers.values()))
+        # ffmpeg's test sine is quiet (1/8 amplitude): lifted to -18 LUFS, never past -1 dB
+        self.assertAlmostEqual(res["gain"], round(min(-18.0 - rec["lufs"], -1.0 - rec["peak"]), 1))
+        self.assertLessEqual(res["gain"], -1.0 - rec["peak"])
+        # level measures links made without a measurement
+        s = self.store()
+        for r in s.papers.values():
+            r.pop("lufs"); r.pop("peak")
+        s.dirty = True
+        s.save()
+        self.assertNotIn("gain", self.store().resolve(tone))
+        code, out, _ = self.run_cli("level")
+        self.assertIn("LUFS", out)
+        self.assertIn("gain", self.store().resolve(tone))
+        self.assertIn("nothing to measure", self.run_cli("level")[1])
 
     def test_keep_audio(self):
         tone = self.video("Live/Other/Song.mp4", "tone")

@@ -58,6 +58,22 @@ def max_volume(video):
     return float(m.group(1))
 
 
+def loudness(path):
+    """(integrated loudness in LUFS, sample peak in dBFS) of the first audio track.
+
+    ffmpeg's ebur128 filter decodes the whole track: about a second for a song.
+    """
+    need("ffmpeg")
+    r = _run(["ffmpeg", "-hide_banner", "-nostats", "-i", path, "-map", "0:a:0",
+              "-af", "ebur128=peak=sample", "-f", "null", "-"])
+    summary = r.stderr[r.stderr.rfind("Summary:"):]
+    i = re.search(r"I:\s*(-?[\d.]+|-inf) LUFS", summary)
+    pk = re.search(r"Peak:\s*(-?[\d.]+|-inf) dBFS", summary)
+    if not i or not pk or "inf" in (i.group(1), pk.group(1)):
+        raise RuntimeError("no loudness (silent or unreadable)")
+    return float(i.group(1)), float(pk.group(1))
+
+
 # ------------------------------------------------------------------ editing
 def unique_path(path):
     """PATH, or "name (2).ext" and so on when PATH is taken."""

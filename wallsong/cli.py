@@ -10,7 +10,7 @@ import shutil
 import sys
 
 from . import __version__, helptext, media
-from .store import Store, music_label, music_problem, music_ref
+from .store import Store, gain_for, music_label, music_problem, music_ref
 
 DEFAULT_WALLPAPERS = "~/Pictures/Wallpapers"
 DEFAULT_MUSIC = "~/Music"
@@ -40,6 +40,26 @@ def music_home(store, a, paper):
     return os.path.join(base, os.path.basename(folder)) if folder else base
 
 
+def measure(ref, cache=None):
+    """{"lufs": .., "peak": ..} for a music file, or {} (a URL, no ffmpeg, unreadable).
+
+    CACHE (a dict) avoids measuring the same file twice in one run.
+    """
+    if ref.get("kind") != "file" or not shutil.which("ffmpeg"):
+        return {}
+    path = os.path.expanduser(ref["path"])
+    if cache is not None and path in cache:
+        return cache[path]
+    try:
+        lufs, peak = media.loudness(path)
+        level = {"lufs": lufs, "peak": peak}
+    except (media.ToolMissing, RuntimeError, OSError):
+        level = {}
+    if cache is not None:
+        cache[path] = level
+    return level
+
+
 # ------------------------------------------------------------------ commands
 def cmd_link(store, a):
     for p in a.paper:
@@ -47,11 +67,13 @@ def cmd_link(store, a):
     music = music_ref(a.music)
     if music["kind"] == "url" and a.title:
         music["title"] = a.title
+    level = measure(music)                          # once for every wallpaper
     for p in a.paper:
         try:
             rec = store.link(p, music, a.start, a.volume)
         except ValueError as e:
             sys.exit(f"wallsong: {e}")
+        rec.update(level)
         what = f"{store.rel(p)}/ (folder rule)" if os.path.isdir(p) else rec["path"]
         print(f"linked {what} -> {music_label(music)}")
     store.save()
@@ -95,6 +117,7 @@ def cmd_list(store, a):
             "problem": music_problem(rec.get("music", {})),
             "start": rec.get("start", 0.0),
             "volume": rec.get("volume", 1.0),
+            "gain": gain_for(rec),
         })
     folders = store.data["folders"]
     if a.json:
@@ -133,6 +156,7 @@ def cmd_play(store, a):
     start = float(out.get("start", 0.0)) + float(a.offset)
     os.execvp("mpv", ["mpv", "--no-video", "--loop-file=inf", "--really-quiet",
                       f"--start={start}", f"--volume={round(100 * float(out.get('volume', 1.0)))}",
+                      *([f"--af=lavfi=[volume={out['gain']}dB]"] if "gain" in out else []),
                       f"--force-media-title={out['title']}", "--", target])
 
 
@@ -150,7 +174,7 @@ def _download(store, a, refs, where_for):
             continue
         new = music_ref(path)
         new["title"], new["source"] = title, ref["url"]
-        n = store.replace_music(ref, new)
+        n = store.replace_music(ref, new, measure(new))
         store.save()                                # keep each finished download
         print(f"  saved {new['path']} ({n} link{'s' if n != 1 else ''})")
     if failed:
@@ -211,7 +235,8 @@ def cmd_extract(store, a):
                 backup = media.strip_audio(
                     video, os.path.join(backup_root, rel_dir) if backup_root else None)
             if song:
-                store.link(video, song)             # after the strip: the new fingerprint
+                rec = store.link(video, song)       # after the strip: the new fingerprint
+                rec.update(measure(rec["music"]))
                 store.save()
             parts = [f"music -> {music_ref(song)['path']}" if song else "silent track removed"]
             if backup:
@@ -223,6 +248,42 @@ def cmd_extract(store, a):
             print(f"{name}: failed: {e}", file=sys.stderr)
             store.save()
             sys.exit(1)
+
+
+def cmd_level(store, a):
+    """Measure the loudness of linked songs that have no measurement yet (or all)."""
+    targets = None
+    if a.paper:
+        targets = set()
+        for p in a.paper:
+            _need_exists(p)
+            if os.path.isdir(p):
+                targets.add(("folder", store.folder_key(p)))
+            else:
+                fp, rec, _ = store.find(p)
+                if rec is not None:
+                    targets.add(("paper", fp))
+    cache, done = {}, 0
+    for kind, key, rec in list(store.records()):
+        if targets is not None and (kind, key) not in targets:
+            continue
+        if "lufs" in rec and not a.again:
+            continue
+        level = measure(rec.get("music", {}), cache)
+        name = rec.get("path", key + "/")
+        if not level:
+            m = rec.get("music", {})
+            why = ("a URL (download it first)" if m.get("kind") == "url"
+                   else music_problem(m) or ("ffmpeg is needed" if not shutil.which("ffmpeg") else "unreadable"))
+            print(f"{name}: not measured, {why}")
+            continue
+        rec.update(level)
+        store.dirty = True
+        done += 1
+        print(f"{name}: {level['lufs']:.1f} LUFS, peak {level['peak']:.1f} dB, plays at {gain_for(rec):+.1f} dB")
+    store.save()
+    if done == 0:
+        print("nothing to measure" + ("" if a.again else " (every song is measured; --again measures them anew)"))
 
 
 def cmd_help(parsers, a):
@@ -291,6 +352,10 @@ def build_parser():
     g.add_argument("--backup", metavar="DIR", help="where originals go (default ~/.local/share/wallsong/originals)")
     g.add_argument("--no-backup", action="store_true", help="do not keep the original videos")
     s.add_argument("--dry-run", action="store_true", help="only report what would happen")
+
+    s = command("level", cmd_level)
+    s.add_argument("paper", nargs="*", metavar="PAPER", help="wallpapers or folders (default: every link)")
+    s.add_argument("--again", action="store_true", help="measure songs that were measured before too")
 
     s = command("help", None)
     s.add_argument("topic", nargs="?", metavar="COMMAND|TOPIC")

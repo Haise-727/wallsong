@@ -167,8 +167,8 @@ wallsong scan
 Play a wallpaper's music with mpv (plain, loops).
 
 ```text
-A simple default player: audio only, looping, at the record's volume, from
-its start point plus --offset (seconds the wallpaper has already been shown,
+A simple default player: audio only, looping, at the record's volume and
+levelled loudness (see `wallsong help level`), from its start point plus --offset (seconds the wallpaper has already been shown,
 or a video wallpaper's current time). It does not fade or duck; front ends
 that want that run their own player from `resolve --json`.
 ```
@@ -219,6 +219,26 @@ wallsong extract --dry-run ~/Pictures/Wallpapers/Live/*/*.mp4
 wallsong extract ~/Pictures/Wallpapers/Live/Arknights/Lunatic.mp4
 ```
 
+### `wallsong level [PAPER...] [--again]`
+
+Measure songs' loudness so they all play equally loud.
+
+```text
+Wallpaper songs come from anywhere and their loudness differs a lot (27 dB
+between a quiet piano piece and a mastered pop song is common). wallsong
+measures each song once with ffmpeg (EBU R128) and keeps the result in its
+link; `resolve` then reports a "gain" that brings the song to -18 LUFS,
+never pushing its loudest moment above -1 dB. `play` applies it.
+
+link, download and extract measure new songs by themselves. Run level for
+links made before, or with --again after replacing a music file.
+```
+
+```sh
+wallsong level
+wallsong level --again ~/Pictures/Wallpapers/Arknights
+```
+
 ## More
 
 ### How wallpapers are recognised after a move or an edit
@@ -265,6 +285,7 @@ own. Folder rules only work inside the wallpapers folder. `resolve` reports
    "source": "paper" | "folder",
    "start": 0.0,           seconds to skip at the start of the music
    "volume": 1.0,          1.0 is unchanged
+   "gain": -4.2,           dB that levels the song (only once it is measured)
    "found_by": "moved" | "path" | "name",   only when the record was updated
    "reason": "..."}        only for "missing" (and a gone wallpaper)
 
@@ -272,7 +293,7 @@ own. Folder rules only work inside the wallpapers folder. `resolve` reports
 the status (0, 1, 2).
 
 `list --json` prints {"papers": [...], "folders": {...}}; each paper has
-fingerprint, path, exists, music, problem, start and volume.
+fingerprint, path, exists, music, problem, start, volume and gain.
 ```
 
 ### Where wallsong keeps things

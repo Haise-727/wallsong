@@ -24,6 +24,10 @@ from .fingerprint import fingerprint
 
 VERSION = 1
 STORE_DIR = ".wallsong"
+# Songs are levelled to this loudness (a quiet background level; the player's own
+# volume still applies), without lifting a peak above PEAK_ROOM.
+TARGET_LUFS = -18.0
+PEAK_ROOM = -1.0
 IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".webp", ".avif", ".bmp", ".jxl", ".gif"}
 VIDEO_EXTS = {".mp4", ".webm", ".mkv", ".mov", ".avi"}
 SKIP_DIRS = {STORE_DIR, "low res"}   # Ashura's upscaler keeps originals in "low res"
@@ -53,6 +57,16 @@ def music_problem(ref):
     elif ref.get("kind") != "url" or not ref.get("url"):
         return "unknown music reference"
     return None
+
+
+def gain_for(rec):
+    """dB to apply so this record's music plays at TARGET_LUFS, or None if unmeasured."""
+    if "lufs" not in rec:
+        return None
+    gain = TARGET_LUFS - rec["lufs"]
+    if "peak" in rec:
+        gain = min(gain, PEAK_ROOM - rec["peak"])
+    return round(max(-30.0, min(24.0, gain)), 1)
 
 
 def music_label(ref):
@@ -191,12 +205,13 @@ class Store:
         for key, rec in self.data["folders"].items():
             yield "folder", key, rec
 
-    def replace_music(self, old, new):
-        """Point every record that plays OLD at NEW instead. Returns how many changed."""
+    def replace_music(self, old, new, extra=None):
+        """Point every record that plays OLD at NEW (and set EXTRA fields). Returns how many."""
         n = 0
         for _, _, rec in self.records():
             if rec.get("music") == old:
                 rec["music"] = new
+                rec.update(extra or {})
                 n += 1
         self.dirty = self.dirty or n > 0
         return n
@@ -215,6 +230,9 @@ class Store:
         music = rec.get("music", {})
         out = {"music": music, "title": music_label(music), "source": source,
                "start": rec.get("start", 0.0), "volume": rec.get("volume", 1.0)}
+        gain = gain_for(rec)
+        if gain is not None:
+            out["gain"] = gain
         if how and how != "fingerprint":            # only when the record was updated
             out["found_by"] = how
         problem = music_problem(music)

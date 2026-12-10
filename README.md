@@ -398,8 +398,6 @@ python3 -m unittest discover -s tests     # extract tests run when ffmpeg is ins
 python3 tools/readme.py                    # after editing wallsong/helptext.py
 ```
 
-The plan and the decisions behind it are in [docs/PLAN.md](https://github.com/Haise-727/wallsong/blob/main/docs/PLAN.md).
-
 ## Licence
 
 MIT. wallsong never ships or hosts music; downloading is up to you and the

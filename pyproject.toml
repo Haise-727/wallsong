@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "wallsong"
-version = "0.1.0"
+version = "0.2.0"
 description = "Remember which music belongs to which wallpaper, even after you move or edit it"
 license = {text = "MIT"}
 readme = "README.md"

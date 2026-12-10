@@ -2,24 +2,308 @@
 
 Remember which music belongs to which wallpaper.
 
-wallsong keeps a small link file inside your wallpapers folder
-(`.wallsong/links.json`). Each wallpaper is recognised by a fingerprint of its
-content, so a wallpaper keeps its music when you move or rename it. If you edit it in
-place (say, a colour grade) or edit and move it, wallsong still finds it by its old path
-or file name and quietly updates the link.
+You pick a song for a wallpaper once. wallsong keeps that link in a small file
+inside your wallpapers folder (`.wallsong/links.json`) and tells any program
+what to play when that wallpaper is shown. Wallpapers are recognised by a
+fingerprint of their content, so a wallpaper keeps its song when you move it,
+rename it, or even edit it.
 
-Music is a file or a URL. wallsong does not duck, fade or sync anything itself: front
-ends (a shell, a bar, a wallpaper script) ask it what to play and handle playback their
-own way. A plain `play` command is included as a default.
+It also handles the two chores around wallpaper music:
+
+* **Video wallpapers that come with sound.** `wallsong extract` copies the
+  sound out into a music file (no re-encode), removes it from the video and
+  links the two. Your wallpaper player can then stay muted while the music
+  plays on its own and can be paused, faded or skipped.
+* **Songs from the web.** Link a URL and play it as is, or let
+  `wallsong download` save it as a local file with yt-dlp.
+
+wallsong does no fading or ducking itself. A desktop shell, bar or wallpaper
+script asks `wallsong resolve --json` and plays the answer its own way. A plain
+`wallsong play` is included for everything else.
+
+## Install
+
+```sh
+pipx install git+https://github.com/Haise-727/wallsong
+```
+
+Or run it from a clone without installing:
+
+```sh
+git clone https://github.com/Haise-727/wallsong
+ln -s "$PWD/wallsong/bin/wallsong" ~/.local/bin/wallsong
+```
+
+It needs Python 3.11 or newer and nothing else from PyPI. These programs are
+used when installed: **mpv** for `play` and URL playback, **ffmpeg** for
+`extract`, **yt-dlp** for `download`.
+
+## Quick start
+
+```sh
+cd ~/Pictures/Wallpapers
+wallsong link Arknights/W.jpg ~/Music/Lunatic.m4a      # one wallpaper
+wallsong link Genshin "https://youtu.be/..."            # a whole folder
+wallsong extract --dry-run Live/*/*.mp4                 # what has sound?
+wallsong extract Live/*/*.mp4                           # move it out and link it
+wallsong play Arknights/W.jpg
+wallsong list
+```
+
+Run `wallsong` or `wallsong help` for the command list, and
+`wallsong help COMMAND` for one command's options and examples.
+
+## Use it from your own setup
+
+Call `resolve` whenever the wallpaper changes:
+
+```sh
+#!/bin/sh
+# Run after setting the wallpaper "$1". `play` becomes mpv, so its PID is the player's.
+pidfile="${XDG_RUNTIME_DIR:-/tmp}/wallsong.pid"
+[ -f "$pidfile" ] && kill "$(cat "$pidfile")" 2>/dev/null
+if wallsong resolve "$1" >/dev/null; then
+    wallsong play "$1" &
+    echo $! > "$pidfile"
+fi
+```
+
+The exit status says what to do: 0 play, 1 stay silent, 2 the song is linked
+but missing (worth a notification). For a video wallpaper, pass its current
+time as `--offset` so the music lines up. `wallsong help json` describes the
+JSON answer for programs that want to run their own player.
+
+The [Ashura](https://github.com/Haise-727/ashura) desktop uses wallsong this way,
+with a delay before the music starts, fades, ducking for other sound and a
+settings page for linking.
+
+<!-- generated from wallsong/helptext.py by tools/readme.py: edit there -->
+
+## Commands
+
+### `wallsong link PAPER... MUSIC [--start S] [--volume V] [--title T] [--download]`
+
+Give wallpapers (or a folder) their music.
+
+```text
+MUSIC is a file or an http(s) URL. Every PAPER gets the same music and any
+music it had before is replaced. A PAPER that is a folder gets a folder rule:
+its wallpapers without music of their own play it.
+
+A URL is played straight from the web unless you add --download, which saves
+the audio with yt-dlp into <music>/Wallpaper music/<folder>/ and links that
+file instead (see `wallsong help download`).
+```
 
 ```sh
 wallsong link ~/Pictures/Wallpapers/Arknights/W.jpg ~/Music/Lunatic.m4a
-wallsong resolve --json ~/Pictures/Wallpapers/Arknights/W.jpg   # exit 0 ok, 1 none, 2 missing
-wallsong play ~/Pictures/Wallpapers/Arknights/W.jpg
-wallsong list
-wallsong scan            # after reorganising: re-key moved or edited wallpapers, drop gone ones
+wallsong link Arknights/*.jpg ~/Music/Arknights/theme.opus --start 12
+wallsong link ~/Pictures/Wallpapers/Arknights "https://youtu.be/..." --download
 ```
 
-Requires Python 3.11+. `play` needs mpv. No Python dependencies.
+### `wallsong unlink PAPER...`
 
-Status: early. See `docs/PLAN.md`.
+Remove the music of wallpapers (or a folder rule).
+
+```text
+The wallpaper is found the same way as everywhere else, so this works after a
+move or an edit too. The music file itself is never touched.
+```
+
+```sh
+wallsong unlink ~/Pictures/Wallpapers/Arknights/W.jpg
+```
+
+### `wallsong resolve PAPER [--json]`
+
+What should play for a wallpaper.
+
+```text
+Prints the music file or URL. Exit status: 0 there is music, 1 no music
+(silence is the right answer), 2 the music is linked but missing (a deleted
+file, an unknown reference). Front ends should use --json; see
+`wallsong help json`.
+
+If the wallpaper was moved or edited, its record is updated on the way.
+```
+
+```sh
+wallsong resolve ~/Pictures/Wallpapers/Arknights/W.jpg
+wallsong resolve --json "$wallpaper"
+```
+
+### `wallsong list [--json]`
+
+Every link and folder rule, problems marked (!).
+
+```text
+(!) means the wallpaper is gone or the music file is missing. Run
+`wallsong scan` after reorganising your wallpapers to fix what can be fixed.
+```
+
+```sh
+wallsong list
+wallsong list --json | jq '.papers[] | select(.problem)'
+```
+
+### `wallsong scan [--dry-run]`
+
+Follow moved or edited wallpapers, drop gone ones.
+
+```text
+Walks the whole wallpapers folder (skipping .wallsong and "low res"). Records
+of moved wallpapers get their new path, edited ones get their new fingerprint,
+and records whose wallpaper cannot be found any more are dropped. --dry-run
+prints the report without saving anything. See `wallsong help matching`.
+```
+
+```sh
+wallsong scan --dry-run
+wallsong scan
+```
+
+### `wallsong play PAPER [--offset S]`
+
+Play a wallpaper's music with mpv (plain, loops).
+
+```text
+A simple default player: audio only, looping, at the record's volume, from
+its start point plus --offset (seconds the wallpaper has already been shown,
+or a video wallpaper's current time). It does not fade or duck; front ends
+that want that run their own player from `resolve --json`.
+```
+
+```sh
+wallsong play ~/Pictures/Wallpapers/Arknights/W.jpg --offset 3
+```
+
+### `wallsong download [PAPER...]`
+
+Save linked URLs as local files (yt-dlp).
+
+```text
+Downloads the music of the given wallpapers or folders, or of every link that
+is still a URL when none are given. The best audio is saved without
+re-encoding into <music>/Wallpaper music/<folder>/, named after its title.
+Every record that used the URL then points at the file; the URL is kept as
+"source" so it can be fetched again.
+```
+
+```sh
+wallsong download
+wallsong download ~/Pictures/Wallpapers/Arknights/W.jpg
+```
+
+### `wallsong extract VIDEO... [--keep-audio] [--backup DIR | --no-backup] [--dry-run]`
+
+Move a video's own sound into a linked music file.
+
+```text
+For each video with a sound track:
+  1. the track is copied (no re-encode) to <music>/Wallpaper music/<folder>/,
+  2. the sound is removed from the video (the original moves to the backup
+     folder first),
+  3. the video is linked to the new file.
+
+A track that is silent (loudest moment under -50 dB) is only removed, with
+nothing to keep. A video without sound is left alone. --keep-audio copies
+and links but leaves the video as it is.
+
+Originals go to ~/.local/share/wallsong/originals/<folder>/ unless --backup
+says otherwise; delete them once you have listened to the results.
+--dry-run only reports what would happen.
+```
+
+```sh
+wallsong extract --dry-run ~/Pictures/Wallpapers/Live/*/*.mp4
+wallsong extract ~/Pictures/Wallpapers/Live/Arknights/Lunatic.mp4
+```
+
+## More
+
+### How wallpapers are recognised after a move or an edit
+
+`wallsong help matching`
+
+```text
+Every record is keyed by the wallpaper's fingerprint: sha1 of the file size
+plus its first and last MB (16 hex characters). The record also keeps the
+wallpaper's path and file name as hints. A wallpaper is found by:
+
+  1. the same fingerprint   moved or renamed: the path hint is updated
+  2. the same path          edited in place: re-keyed to the new fingerprint
+  3. the same file name     edited and moved: re-keyed, when exactly one
+                            record whose wallpaper is gone has that name
+
+The old key is deleted when a record is re-keyed, so nothing piles up. The
+music is referenced by path or URL and is not fingerprinted.
+```
+
+### Folder rules: one song for a whole folder
+
+`wallsong help folders`
+
+```text
+`wallsong link <folder> <music>` gives a folder a rule. A wallpaper without a
+record of its own plays the rule of its deepest folder that has one, so a rule
+on "Arknights" covers "Arknights/Event/x.jpg" unless "Arknights/Event" has its
+own. Folder rules only work inside the wallpapers folder. `resolve` reports
+"source": "folder" when a rule was used.
+```
+
+### The JSON that front ends read
+
+`wallsong help json`
+
+```text
+`resolve --json PAPER` prints one object:
+
+  {"status": "ok" | "none" | "missing",
+   "music": {"kind": "file", "path": "~/Music/x.m4a"}
+            or {"kind": "url", "url": "https://...", "title": "..."},
+   "title": "name to show",
+   "source": "paper" | "folder",
+   "start": 0.0,           seconds to skip at the start of the music
+   "volume": 1.0,          1.0 is unchanged
+   "found_by": "moved" | "path" | "name",   only when the record was updated
+   "reason": "..."}        only for "missing" (and a gone wallpaper)
+
+"none" has no music key. File paths may start with ~. The exit status matches
+the status (0, 1, 2).
+
+`list --json` prints {"papers": [...], "folders": {...}}; each paper has
+fingerprint, path, exists, music, problem, start and volume.
+```
+
+### Where wallsong keeps things
+
+`wallsong help files`
+
+```text
+<wallpapers>/.wallsong/links.json     the links (paths relative to <wallpapers>)
+~/.local/share/wallsong/originals/    videos as they were before `extract`
+<music>/Wallpaper music/<folder>/     downloaded and extracted music
+
+<wallpapers> is ~/Pictures/Wallpapers unless --wallpapers or WALLSONG_WALLPAPERS
+says otherwise; <music> is ~/Music unless --music or WALLSONG_MUSIC does. Moving
+the whole wallpapers folder keeps every link.
+
+Needs Python 3.11+. Uses mpv (play), ffmpeg (extract) and yt-dlp (download and
+URL playback) when they are installed; nothing else.
+```
+
+<!-- end of generated part -->
+
+## Development
+
+```sh
+python3 -m unittest discover -s tests     # extract tests run when ffmpeg is installed
+python3 tools/readme.py                    # after editing wallsong/helptext.py
+```
+
+The plan and the decisions behind it are in [docs/PLAN.md](docs/PLAN.md).
+
+## Licence
+
+MIT. wallsong never ships or hosts music; downloading is up to you and the
+terms of the site you download from.

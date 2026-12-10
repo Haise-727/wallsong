@@ -318,10 +318,7 @@ URL playback) when they are installed; nothing else.
 ## Where it is used
 
 wallsong was made for [Ashura](https://github.com/Haise-727/ashura), which plays the
-songs, fades them for other sound and lets you attach them in Settings. The wallpaper
-collection it was built around (still and live wallpapers, links included) is backed up
-in [ashura-wallpapers](https://github.com/Haise-727/ashura-wallpapers), a private
-repository: ask the owner for an invite.
+songs, fades them for other sound and lets you attach them in Settings.
 
 ## Development
 

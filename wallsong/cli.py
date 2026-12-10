@@ -30,6 +30,19 @@ def _need_exists(path):
         sys.exit(f"wallsong: not found: {path}")
 
 
+def given_paper(path):
+    """PATH as given, or with its escaped spaces undone when only that exists.
+
+    waypaper hands post_command the path with every space as "\\ "; quoted, those
+    backslashes stay in the name. Brackets or quotes in a name break it unquoted.
+    """
+    if not os.path.exists(path) and "\\ " in path:
+        plain = path.replace("\\ ", " ")
+        if os.path.exists(plain):
+            return plain
+    return path
+
+
 def music_home(store, a, paper):
     """Where new music for PAPER goes: <music>/Wallpaper music/<its folder name>/."""
     base = os.path.join(os.path.expanduser(a.music_dir), MUSIC_SUBDIR)
@@ -95,7 +108,7 @@ def cmd_unlink(store, a):
 
 
 def cmd_resolve(store, a):
-    out = store.resolve(a.paper)
+    out = store.resolve(given_paper(a.paper))
     store.save()                                    # a re-key found on the way is kept
     if a.json:
         _print_json(out)
@@ -160,7 +173,7 @@ def mpv_command(out, offset=0.0):
 
 def cmd_play(store, a):
     """A plain default player: mpv, audio only, looping. No ducking (front ends do that)."""
-    out = store.resolve(a.paper)
+    out = store.resolve(given_paper(a.paper))
     store.save()
     if out["status"] != "ok":
         sys.exit(out.get("reason") or "no music for this wallpaper")
@@ -172,7 +185,7 @@ def cmd_play(store, a):
 
 def cmd_switch(store, a):
     """The wallpaper changed: end the last song and play this one's in the background."""
-    out = store.resolve(a.paper)
+    out = store.resolve(given_paper(a.paper))
     store.save()
     if out["status"] != "ok":
         player.stop()

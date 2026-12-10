@@ -254,6 +254,12 @@ class CliTests(Base):
         self.assertEqual((code, out), (1, ""))
         self.assertIn("wallpaper not found", err)
 
+    def test_a_path_with_escaped_spaces_still_resolves(self):
+        odd = write(os.path.join(self.walls, "Lilith (night) it's.jpg"), b"odd" * 500)
+        self.run_cli("link", odd, self.song)
+        code, out, _ = self.run_cli("resolve", odd.replace(" ", "\\ "))   # as waypaper passes it
+        self.assertEqual((code, os.path.basename(out.strip())), (0, "Lunatic.m4a"))
+
     def test_folder_rule_outside_the_collection_is_refused(self):
         code, _, err = self.run_cli("link", self.music, self.song)
         self.assertEqual(code, 1)

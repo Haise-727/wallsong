@@ -10,7 +10,7 @@ push; the README badge shows the last result.
    tests, commit and push.
 2. Tag it and push the tag:
 
-       git tag v0.5.1 && git push origin v0.5.1
+       git tag v0.5.2 && git push origin v0.5.2
 
 3. On GitHub, Releases, "Draft a new release", pick the tag, write what changed,
    Publish. This starts `.github/workflows/release.yml`, which builds the package

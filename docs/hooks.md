@@ -22,10 +22,12 @@ the setter made. Set `WALLSONG_WALLPAPERS` if your wallpapers are not in
 In `~/.config/waypaper/config.ini`, under `[Settings]`:
 
 ```ini
-post_command = wallsong switch $wallpaper --delay 2
+post_command = wallsong switch "$wallpaper" --delay 2
 ```
 
-waypaper puts the chosen path in `$wallpaper`, already quoted for the shell.
+Keep the double quotes. waypaper only escapes the spaces in the path, so a name
+with brackets or an apostrophe ("Lilith (night).jpg") breaks without them;
+wallsong undoes the escaped spaces itself.
 
 ## swww or awww
 

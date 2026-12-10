@@ -2,7 +2,7 @@
 # The AUR copy of this file lives in its own git repo (ssh://aur@aur.archlinux.org/wallsong.git);
 # docs/releasing.md says how to update it for a new version.
 pkgname=wallsong
-pkgver=0.5.1
+pkgver=0.5.2
 pkgrel=1
 pkgdesc="Remember which music belongs to which wallpaper, even after you move or edit it"
 arch=('any')

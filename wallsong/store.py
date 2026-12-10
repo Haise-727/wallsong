@@ -12,8 +12,9 @@ folder) and file name as hints, so a wallpaper can still be found after it chang
 Re-keying deletes the old key, so stale links clean themselves up. `scan` does the same
 for the whole collection and drops records whose wallpaper no longer exists.
 
-A folder can have a rule too ("folders", keyed by its path relative to the collection).
-A wallpaper without a record of its own uses the rule of its deepest folder that has one.
+A folder can have a rule too ("folders", keyed by its path relative to the collection;
+the collection itself is "."). A wallpaper without a record of its own uses the rule of
+its deepest folder that has one.
 """
 import datetime
 import json
@@ -151,10 +152,12 @@ class Store:
             if rule:
                 return rule
             folder = os.path.dirname(folder)
-        return None
+        return self.data["folders"].get(".")         # the whole collection's rule, if any
 
     def folder_key(self, folder):
-        """A folder's key in "folders": its path relative to the collection."""
+        """A folder's key in "folders": its path relative to the collection ("." for itself)."""
+        if os.path.abspath(os.path.expanduser(folder)) == self.root:
+            return "."
         rel = self.rel(folder)
         if os.path.isabs(rel):
             raise ValueError(f"folder rules only work inside the wallpapers folder ({self.root})")

@@ -130,7 +130,8 @@ def cmd_list(store, a):
         print(f"{r['path']}  ->  {music_label(r['music'] or {})}{flag}")
     for key, rec in sorted(folders.items()):
         flag = "  (!)" if music_problem(rec.get("music", {})) else ""
-        print(f"{key}/ (folder)  ->  {music_label(rec.get('music', {}))}{flag}")
+        where = "every wallpaper" if key == "." else f"{key}/ (folder)"
+        print(f"{where}  ->  {music_label(rec.get('music', {}))}{flag}")
 
 
 def cmd_scan(store, a):

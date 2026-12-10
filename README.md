@@ -267,8 +267,10 @@ music is referenced by path or URL and is not fingerprinted.
 `wallsong link <folder> <music>` gives a folder a rule. A wallpaper without a
 record of its own plays the rule of its deepest folder that has one, so a rule
 on "Arknights" covers "Arknights/Event/x.jpg" unless "Arknights/Event" has its
-own. Folder rules only work inside the wallpapers folder. `resolve` reports
-"source": "folder" when a rule was used.
+own. The wallpapers folder itself can have a rule too, a song for every
+wallpaper that has nothing closer (`list` shows it as "every wallpaper", JSON
+as the folder "."). Folder rules only work inside the wallpapers folder.
+`resolve` reports "source": "folder" when a rule was used.
 ```
 
 ### The JSON that front ends read

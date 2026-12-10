@@ -183,6 +183,17 @@ class CliTests(Base):
         self.assertEqual(self.run_cli("unlink", folder)[0], 0)
         self.assertEqual(self.store().resolve(plain)["status"], "none")
 
+    def test_a_rule_for_the_whole_collection(self):
+        top = write(os.path.join(self.walls, "Top.jpg"), b"top" * 500)
+        self.assertEqual(self.run_cli("link", self.walls, "https://example.com/all", "--title", "All")[0], 0)
+        self.assertEqual(self.store().data["folders"].keys(), {"."})
+        for paper in (top, self.paper):                       # top level and in a folder
+            out = self.store().resolve(paper)
+            self.assertEqual((out["source"], out["title"]), ("folder", "All"))
+        self.assertIn("every wallpaper  ->  All", self.run_cli("list")[1])
+        self.assertEqual(self.run_cli("unlink", self.walls)[0], 0)
+        self.assertEqual(self.store().resolve(top)["status"], "none")
+
     def test_folder_rule_outside_the_collection_is_refused(self):
         code, _, err = self.run_cli("link", self.music, self.song)
         self.assertEqual(code, 1)

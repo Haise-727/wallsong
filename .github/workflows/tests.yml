@@ -4,6 +4,7 @@ name: tests
 
 on:
   push:
+    branches: ["**"]      # not tags: a tag names a commit that was already tested
   pull_request:
 
 jobs:
@@ -19,7 +20,9 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
       - name: Programs the tests use (extract needs ffmpeg, completion tests use fish)
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg fish
+        run: |
+          install() { sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg fish; }
+          install || { sleep 20; install; }    # Ubuntu's mirrors fail now and then
       - run: python -m unittest discover -s tests -v
       - name: README matches the help text
         run: python tools/readme.py --check

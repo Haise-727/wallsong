@@ -1,0 +1,230 @@
+"""The link store: <wallpapers>/.wallsong/links.json.
+
+Every record belongs to a wallpaper ("paper sided") and is keyed by the wallpaper's
+content fingerprint. A record keeps the wallpaper's path (relative to the wallpapers
+folder) and file name as hints, so a wallpaper can still be found after it changed:
+
+  1. same fingerprint      moved or renamed: the path hint is updated
+  2. same path             edited in place (a regrade): re-keyed to the new fingerprint
+  3. same file name        edited and moved: re-keyed, if exactly one record whose
+                           wallpaper is gone has that name
+
+Re-keying deletes the old key, so stale links clean themselves up. `scan` does the same
+for the whole collection and drops records whose wallpaper no longer exists.
+"""
+import datetime
+import json
+import os
+import tempfile
+
+from .fingerprint import fingerprint
+
+VERSION = 1
+STORE_DIR = ".wallsong"
+IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".webp", ".avif", ".bmp", ".jxl", ".gif"}
+VIDEO_EXTS = {".mp4", ".webm", ".mkv", ".mov", ".avi"}
+SKIP_DIRS = {STORE_DIR, "low res"}   # Ashura's upscaler keeps originals in "low res"
+
+
+def is_wallpaper(path):
+    return os.path.splitext(path)[1].lower() in IMAGE_EXTS | VIDEO_EXTS
+
+
+def music_ref(value):
+    """A music reference from what the user gave: a URL or a file path."""
+    if value.startswith(("http://", "https://")):
+        return {"kind": "url", "url": value}
+    path = os.path.abspath(os.path.expanduser(value))
+    home = os.path.expanduser("~")
+    if path.startswith(home + os.sep):            # keep ~ so links survive a new user name
+        path = "~" + path[len(home):]
+    return {"kind": "file", "path": path}
+
+
+def music_problem(ref):
+    """Why this music cannot play, or None. URLs are checked by the player."""
+    if ref.get("kind") == "file":
+        path = os.path.expanduser(ref.get("path", ""))
+        if not os.path.isfile(path):
+            return f"music file not found: {ref.get('path')}"
+    elif ref.get("kind") != "url" or not ref.get("url"):
+        return "unknown music reference"
+    return None
+
+
+def music_label(ref):
+    if ref.get("kind") == "file":
+        return os.path.splitext(os.path.basename(ref.get("path", "")))[0]
+    return ref.get("title") or ref.get("url", "")
+
+
+class Store:
+    def __init__(self, wallpapers):
+        self.root = os.path.abspath(os.path.expanduser(wallpapers))
+        self.dir = os.path.join(self.root, STORE_DIR)
+        self.file = os.path.join(self.dir, "links.json")
+        self.data = {"version": VERSION, "papers": {}, "folders": {}}
+        if os.path.exists(self.file):
+            with open(self.file, encoding="utf-8") as f:
+                loaded = json.load(f)
+            self.data["papers"] = loaded.get("papers", {})
+            self.data["folders"] = loaded.get("folders", {})
+        self.dirty = False
+
+    @property
+    def papers(self):
+        return self.data["papers"]
+
+    # ------------------------------------------------------------------ paths
+    def rel(self, paper):
+        path = os.path.abspath(os.path.expanduser(paper))
+        if path.startswith(self.root + os.sep):
+            return os.path.relpath(path, self.root)
+        return path                                 # outside the collection: absolute
+
+    def abs(self, rel):
+        return rel if os.path.isabs(rel) else os.path.join(self.root, rel)
+
+    def save(self):
+        if not self.dirty:
+            return
+        os.makedirs(self.dir, exist_ok=True)
+        fd, tmp = tempfile.mkstemp(dir=self.dir, prefix=".links.", suffix=".tmp")
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(self.data, f, ensure_ascii=False, indent=1, sort_keys=True)
+            f.write("\n")
+        os.replace(tmp, self.file)                  # never a half-written file
+        self.dirty = False
+
+    # ------------------------------------------------------------------ find
+    def _rekey(self, old, new, rel):
+        rec = self.papers.pop(old)
+        rec["path"], rec["name"] = rel, os.path.basename(rel)
+        self.papers[new] = rec
+        self.dirty = True
+        return rec
+
+    def find(self, paper):
+        """(fingerprint, record or None, how). Updates hints and re-keys as needed."""
+        fp = fingerprint(paper)
+        rel, name = self.rel(paper), os.path.basename(paper)
+        rec = self.papers.get(fp)
+        if rec is not None:
+            if rec.get("path") != rel:
+                rec["path"], rec["name"] = rel, name
+                self.dirty = True
+                return fp, rec, "moved"
+            return fp, rec, "fingerprint"
+        for key, r in list(self.papers.items()):
+            if r.get("path") == rel:
+                return fp, self._rekey(key, fp, rel), "path"
+        gone = [k for k, r in self.papers.items()
+                if r.get("name") == name and not os.path.exists(self.abs(r.get("path", "")))]
+        if len(gone) == 1:
+            return fp, self._rekey(gone[0], fp, rel), "name"
+        return fp, None, None
+
+    def folder_rule(self, paper):
+        rel = self.rel(paper)
+        if os.path.isabs(rel):
+            return None
+        folder = os.path.dirname(rel)
+        while folder:
+            rule = self.data["folders"].get(folder)
+            if rule:
+                return rule
+            folder = os.path.dirname(folder)
+        return None
+
+    # ------------------------------------------------------------------ edit
+    def link(self, paper, music, start=0.0, volume=1.0):
+        fp, old, _ = self.find(paper)
+        rec = {
+            "path": self.rel(paper),
+            "name": os.path.basename(paper),
+            "music": music_ref(music) if isinstance(music, str) else music,
+            "start": float(start),
+            "volume": float(volume),
+            "added": datetime.datetime.now().isoformat(timespec="seconds"),
+        }
+        self.papers[fp] = rec
+        self.dirty = True
+        return rec
+
+    def unlink(self, paper):
+        fp, rec, _ = self.find(paper)
+        if rec is None:
+            return False
+        del self.papers[fp]
+        self.dirty = True
+        return True
+
+    # ------------------------------------------------------------------ query
+    def resolve(self, paper):
+        """What should play for PAPER: status ok / none / missing."""
+        if not os.path.isfile(paper):
+            return {"status": "none", "reason": "wallpaper not found"}
+        _, rec, how = self.find(paper)
+        source = "paper"
+        if rec is None:
+            rec, source = self.folder_rule(paper), "folder"
+        if rec is None:
+            return {"status": "none"}
+        music = rec.get("music", {})
+        out = {"music": music, "title": music_label(music), "source": source,
+               "start": rec.get("start", 0.0), "volume": rec.get("volume", 1.0)}
+        if how:
+            out["found_by"] = how
+        problem = music_problem(music)
+        out["status"] = "missing" if problem else "ok"
+        if problem:
+            out["reason"] = problem
+        return out
+
+    def scan(self):
+        """Walk the collection, re-key moved or edited wallpapers, drop the gone ones."""
+        found = {}                                  # fingerprint -> rel path
+        by_rel = {}
+        for dirpath, dirs, files in os.walk(self.root, followlinks=True):
+            dirs[:] = [d for d in dirs if d not in SKIP_DIRS]
+            for n in files:
+                if is_wallpaper(n):
+                    full = os.path.join(dirpath, n)
+                    try:
+                        fp = fingerprint(full)
+                    except OSError:
+                        continue
+                    rel = os.path.relpath(full, self.root)
+                    found[fp] = rel
+                    by_rel[rel] = fp
+        report = {"kept": 0, "moved": 0, "rekeyed": 0, "dropped": []}
+        claimed = set()
+        for key in list(self.papers):
+            rec = self.papers[key]
+            if os.path.isabs(rec.get("path", "")):          # outside the collection
+                if os.path.exists(rec["path"]):
+                    report["kept"] += 1
+                    continue
+            if key in found:
+                if rec.get("path") != found[key]:
+                    rec["path"], rec["name"] = found[key], os.path.basename(found[key])
+                    self.dirty = True
+                    report["moved"] += 1
+                else:
+                    report["kept"] += 1
+                claimed.add(key)
+                continue
+            new = by_rel.get(rec.get("path"))
+            if new is None:
+                same = [fp for fp, rel in found.items()
+                        if os.path.basename(rel) == rec.get("name") and fp not in self.papers]
+                new = same[0] if len(same) == 1 else None
+            if new is not None and new not in self.papers and new not in claimed:
+                self._rekey(key, new, found[new])
+                claimed.add(new)
+                report["rekeyed"] += 1
+            else:
+                report["dropped"].append(rec.get("path"))
+                del self.papers[key]
+                self.dirty = True
+        return report

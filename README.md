@@ -1,6 +1,7 @@
 # wallsong
 
 [![tests](https://github.com/Haise-727/wallsong/actions/workflows/tests.yml/badge.svg)](https://github.com/Haise-727/wallsong/actions/workflows/tests.yml)
+[![PyPI](https://img.shields.io/pypi/v/wallsong)](https://pypi.org/project/wallsong/)
 
 Remember which music belongs to which wallpaper.
 
@@ -17,7 +18,8 @@ It also handles the two chores around wallpaper music:
   links the two. Your wallpaper player can then stay muted while the music
   plays on its own and can be paused, faded or skipped.
 * **Songs from the web.** Link a URL and play it as is, or let
-  `wallsong download` save it as a local file with yt-dlp.
+  `wallsong download` save it as a local file with yt-dlp. A Spotify song
+  link works too: it is matched to the same song on YouTube.
 
 wallsong does no fading or ducking itself. A desktop shell, bar or wallpaper
 script asks `wallsong resolve --json` and plays the answer its own way. For
@@ -26,7 +28,7 @@ everything else, `wallsong switch` plays it in the background.
 ## Install
 
 ```sh
-pipx install git+https://github.com/Haise-727/wallsong
+pipx install wallsong
 ```
 
 Or run it from a clone without installing:
@@ -91,12 +93,18 @@ its wallpapers without music of their own play it.
 A URL is played straight from the web unless you add --download, which saves
 the audio with yt-dlp into <music>/Wallpaper music/<folder>/ and links that
 file instead (see `wallsong help download`).
+
+Spotify's own audio cannot be played (DRM), so a Spotify song link is matched
+to the same song on YouTube: same artist and title, and a length within 8 s of
+Spotify's, which keeps out live versions and loops. The Spotify link stays as
+the song's source. Album and playlist links are refused.
 ```
 
 ```sh
 wallsong link ~/Pictures/Wallpapers/Arknights/W.jpg ~/Music/Lunatic.m4a
 wallsong link Arknights/*.jpg ~/Music/Arknights/theme.opus --start 12
 wallsong link ~/Pictures/Wallpapers/Arknights "https://youtu.be/..." --download
+wallsong link Anime/Miku.mp4 "https://open.spotify.com/track/..." --download
 ```
 
 ### `wallsong unlink PAPER...`

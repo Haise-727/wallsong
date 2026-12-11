@@ -1,2 +1,2 @@
 """wallsong: remember which music belongs to which wallpaper."""
-__version__ = "0.5.2"
+__version__ = "0.6.0"

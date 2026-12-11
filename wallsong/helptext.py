@@ -23,11 +23,17 @@ its wallpapers without music of their own play it.
 
 A URL is played straight from the web unless you add --download, which saves
 the audio with yt-dlp into <music>/Wallpaper music/<folder>/ and links that
-file instead (see `wallsong help download`).""",
+file instead (see `wallsong help download`).
+
+Spotify's own audio cannot be played (DRM), so a Spotify song link is matched
+to the same song on YouTube: same artist and title, and a length within 8 s of
+Spotify's, which keeps out live versions and loops. The Spotify link stays as
+the song's source. Album and playlist links are refused.""",
         "examples": """\
 wallsong link ~/Pictures/Wallpapers/Arknights/W.jpg ~/Music/Lunatic.m4a
 wallsong link Arknights/*.jpg ~/Music/Arknights/theme.opus --start 12
-wallsong link ~/Pictures/Wallpapers/Arknights "https://youtu.be/..." --download""",
+wallsong link ~/Pictures/Wallpapers/Arknights "https://youtu.be/..." --download
+wallsong link Anime/Miku.mp4 "https://open.spotify.com/track/..." --download""",
     },
     "unlink": {
         "synopsis": "unlink PAPER...",

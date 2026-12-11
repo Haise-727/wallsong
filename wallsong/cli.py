@@ -9,7 +9,7 @@ import os
 import shutil
 import sys
 
-from . import __version__, completion, helptext, media, player
+from . import __version__, completion, helptext, media, player, spotify
 from .store import Store, gain_for, music_label, music_problem, music_ref
 
 DEFAULT_WALLPAPERS = "~/Pictures/Wallpapers"
@@ -77,7 +77,15 @@ def measure(ref, cache=None):
 def cmd_link(store, a):
     for p in a.paper:
         _need_exists(p)
-    music = music_ref(a.music)
+    if spotify.is_spotify(a.music):
+        print("finding the Spotify song on YouTube ...", flush=True)
+        try:
+            music = spotify.resolve(a.music)
+        except (ValueError, RuntimeError, OSError) as e:    # not a song, no match, offline
+            sys.exit(f"wallsong: {e}")
+        print(f"  {music['title']}: {music['url']}")
+    else:
+        music = music_ref(a.music)
     if music["kind"] == "url" and a.title:
         music["title"] = a.title
     level = measure(music)                          # once for every wallpaper
@@ -211,13 +219,15 @@ def _download(store, a, refs, where_for):
         dest = music_home(store, a, where_for(ref) if callable(where_for) else where_for)
         print(f"downloading {music_label(ref)} ...", flush=True)
         try:
-            path, title = media.download_audio(ref["url"], dest)
+            # a Spotify match keeps the song's own name, not the YouTube upload's
+            name = ref.get("title") if ref.get("source") else None
+            path, title = media.download_audio(ref["url"], dest, name)
         except (media.ToolMissing, RuntimeError) as e:
             print(f"  failed: {e}", file=sys.stderr)
             failed += 1
             continue
         new = music_ref(path)
-        new["title"], new["source"] = title, ref["url"]
+        new["title"], new["source"] = title, ref.get("source") or ref["url"]
         n = store.replace_music(ref, new, measure(new))
         store.save()                                # keep each finished download
         print(f"  saved {new['path']} ({n} link{'s' if n != 1 else ''})")

@@ -9,7 +9,7 @@ import time
 import unittest
 from contextlib import redirect_stdout, redirect_stderr
 
-from wallsong import completion, helptext, media, player
+from wallsong import completion, helptext, media, player, spotify
 from wallsong.cli import main
 from wallsong.fingerprint import fingerprint
 from wallsong.store import Store
@@ -46,6 +46,8 @@ class Base(unittest.TestCase):
                 main(["--wallpapers", self.walls, *args])
             except SystemExit as e:
                 code = e.code if isinstance(e.code, int) else 1
+                if isinstance(e.code, str):             # sys.exit("message") prints it
+                    err.write(e.code + "\n")
         return code, out.getvalue(), err.getvalue()
 
 
@@ -360,6 +362,67 @@ sleep 30 & wait
             return []
         with open(self.log) as f:
             return [os.path.basename(line.split(" -- ")[-1].strip()) for line in f]
+
+
+class SpotifyTests(Base):
+    """Spotify song links: the page says which song, YouTube has its audio."""
+
+    PAGE = ('<meta property="og:title" content="Blinding Lights"/>'
+            '<meta property="og:description" content="The Weeknd · After Hours · Song · 2020"/>'
+            '<meta name="music:duration" content="200"/>')
+    # a real search for "The Weeknd Blinding Lights", 2026-12-11
+    RESULTS = [("4NRXx6U8ABQ", 263, "The Weeknd - Blinding Lights (Official Video)", "The Weeknd"),
+               ("fHI8X4OXluQ", 204, "The Weeknd - Blinding Lights (Official Audio)", "The Weeknd"),
+               ("XwxLwG2_Sxk", 200, "The Weeknd - Blinding Lights (Lyrics)", "7clouds"),
+               ("VxikmfreAec", 255, "The Weeknd - Blinding Lights (live at SoFi Stadium)", "ATMDaidai"),
+               ("ewfdRy5jfF8", 199, "The Weeknd - Blinding Lights (Live On The 2020 MTV VMAs)", "The Weeknd"),
+               ("-_4bx6yX5Ck", 1170, "The Weeknd - Blinding Lights (Extended 20 Minute Loop)", "IDMaxDi")]
+    URL = "https://open.spotify.com/track/0VjIjW4GlUZAMYd2vXMi3b?si=x"
+
+    def test_the_page_says_which_song(self):
+        self.assertEqual(spotify.song_info(self.PAGE),
+                         {"title": "Blinding Lights", "artist": "The Weeknd", "duration": 200})
+        with self.assertRaises(RuntimeError):
+            spotify.song_info("<html>no song here</html>")
+
+    def test_pick_the_same_song_not_a_version_of_it(self):
+        info = spotify.song_info(self.PAGE)
+        self.assertEqual(spotify.pick(info, self.RESULTS)[0], "fHI8X4OXluQ")   # the artist's audio
+        live_only = [r for r in self.RESULTS if "Live" in r[2] or "live" in r[2]]
+        self.assertEqual(spotify.pick(info, live_only)[0], "ewfdRy5jfF8")      # only if nothing else fits
+        too_long = [r for r in self.RESULTS if r[1] > 250]
+        self.assertIsNone(spotify.pick(info, too_long))
+
+    def test_only_song_links(self):
+        self.assertEqual(spotify.track_url("spotify:track:0VjIjW4GlUZAMYd2vXMi3b"),
+                         "https://open.spotify.com/track/0VjIjW4GlUZAMYd2vXMi3b")
+        for other in ("https://open.spotify.com/album/6eUW0wxWtzkFdaEFsTJto6",
+                      "https://open.spotify.com/playlist/37i9dQZF1DXcBWIGoYBM5M"):
+            with self.assertRaises(spotify.NotASong):
+                spotify.track_url(other)
+        code, _, err = self.run_cli("link", self.paper, "https://open.spotify.com/album/6eUW0wxWtzkFdaEFsTJto6")
+        self.assertEqual(code, 1)
+        self.assertEqual(self.store().papers, {})
+
+    def test_link_stores_the_youtube_match_and_the_spotify_source(self):
+        from unittest import mock
+        with mock.patch("wallsong.spotify.fetch_page", return_value=self.PAGE), \
+             mock.patch("wallsong.spotify.search_youtube", return_value=self.RESULTS):
+            code, out, err = self.run_cli("link", self.paper, self.URL)
+        self.assertEqual(code, 0, err)
+        music = self.store().resolve(self.paper)["music"]
+        self.assertEqual(music, {"kind": "url", "url": "https://www.youtube.com/watch?v=fHI8X4OXluQ",
+                                 "title": "The Weeknd - Blinding Lights",
+                                 "source": "https://open.spotify.com/track/0VjIjW4GlUZAMYd2vXMi3b"})
+
+    def test_no_match_links_nothing(self):
+        from unittest import mock
+        with mock.patch("wallsong.spotify.fetch_page", return_value=self.PAGE), \
+             mock.patch("wallsong.spotify.search_youtube", return_value=self.RESULTS[-1:]):
+            code, _, err = self.run_cli("link", self.paper, self.URL)
+        self.assertEqual(code, 1)
+        self.assertIn("no YouTube upload", err)
+        self.assertEqual(self.store().papers, {})
 
 
 class SwitchTests(FakeMpv):

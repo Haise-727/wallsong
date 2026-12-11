@@ -127,15 +127,16 @@ def strip_audio(video, backup_dir=None):
 
 
 # ------------------------------------------------------------------ URLs
-def download_audio(url, dest_dir):
+def download_audio(url, dest_dir, name=None):
     """Download the best audio of URL into DEST_DIR with yt-dlp (no re-encode).
 
-    Returns (path, title). The file is named after the title yt-dlp reports.
+    Returns (path, title). The file is named NAME, or the title yt-dlp reports.
     """
     need("yt-dlp")
     os.makedirs(dest_dir, exist_ok=True)
+    stem = name.replace("/", "-").replace("%", "%%") if name else "%(title)s"
     r = _run(["yt-dlp", "--no-playlist", "--no-progress", "-f", "bestaudio/best", "-x",
-              "--no-overwrites", "-o", os.path.join(dest_dir, "%(title)s.%(ext)s"),
+              "--no-overwrites", "-o", os.path.join(dest_dir, stem + ".%(ext)s"),
               "--print", "after_move:%(title)s\t%(filepath)s", url])
     lines = [ln for ln in r.stdout.splitlines() if "\t" in ln]
     if not lines:
@@ -143,4 +144,4 @@ def download_audio(url, dest_dir):
     title, path = lines[-1].split("\t", 1)
     if not os.path.isfile(path):
         raise RuntimeError(f"yt-dlp reported {path}, which does not exist")
-    return path, title
+    return path, name or title

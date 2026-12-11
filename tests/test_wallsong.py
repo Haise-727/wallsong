@@ -44,7 +44,7 @@ class Base(unittest.TestCase):
         code = 0
         with redirect_stdout(out), redirect_stderr(err):
             try:
-                main(["--wallpapers", self.walls, *args])
+                main(["--wallpapers", self.walls, "--music", self.music, *args])
             except SystemExit as e:
                 code = e.code if isinstance(e.code, int) else 1
                 if isinstance(e.code, str):             # sys.exit("message") prints it
@@ -285,6 +285,79 @@ class LinksFileTests(Base):
         self.spoil('{"papers": {"ab": {"path": "Arknights/W.jpg"}}}')
         code, out, _ = self.run_cli("download")
         self.assertEqual((code, out.strip()), (0, "nothing to download (no links to URLs)"))
+
+
+class MovedSongTests(Base):
+    """A song file that moved is found again by its fingerprint."""
+
+    def setUp(self):
+        super().setUp()
+        self.file = os.path.join(self.walls, ".wallsong", "links.json")
+
+    def resolve(self):
+        code, out, err = self.run_cli("resolve", self.paper)
+        return code, out.strip()
+
+    def test_a_song_moved_and_renamed_in_the_music_folder_is_found(self):
+        self.run_cli("link", self.paper, self.song)
+        new = os.path.join(self.music, "Arknights", "Lunatic (OST).m4a")
+        os.makedirs(os.path.dirname(new))
+        os.rename(self.song, new)
+        self.assertEqual(self.resolve(), (0, new))
+        rec = next(iter(self.store().papers.values()))
+        self.assertTrue(rec["music"]["path"].endswith("Lunatic (OST).m4a"))   # saved
+
+    def test_a_song_renamed_where_it_is_is_found_outside_the_music_folder(self):
+        song = write(os.path.join(self.tmp, "Downloads", "x.opus"), b"elsewhere")
+        self.run_cli("link", self.paper, song)
+        os.rename(song, os.path.join(self.tmp, "Downloads", "Proper Name.opus"))
+        self.assertEqual(self.resolve()[0], 0)
+
+    def test_a_deleted_song_stays_missing(self):
+        self.run_cli("link", self.paper, self.song)
+        os.remove(self.song)
+        write(os.path.join(self.music, "Other.m4a"), b"sonG")      # same size, other song
+        self.assertEqual(self.resolve()[0], 2)
+
+    def old_link(self):
+        """A link as an older wallsong wrote it: the song without a fingerprint."""
+        self.run_cli("link", self.paper, self.song)
+        with open(self.file) as f:
+            data = json.load(f)
+        for rec in data["papers"].values():
+            del rec["music"]["fp"], rec["music"]["size"]
+        write(self.file, json.dumps(data).encode())
+
+    def test_an_old_link_gets_its_fingerprint_on_the_next_resolve(self):
+        self.old_link()
+        self.resolve()
+        self.assertIn("fp", next(iter(self.store().papers.values()))["music"])
+
+    def test_an_old_link_is_found_by_a_unique_file_name(self):
+        self.old_link()
+        moved = os.path.join(self.music, "Sorted", "Lunatic.m4a")
+        os.makedirs(os.path.dirname(moved))
+        os.rename(self.song, moved)
+        self.assertEqual(self.resolve(), (0, moved))
+
+    def test_an_old_link_with_two_files_of_its_name_is_left_alone(self):
+        self.old_link()
+        for folder in ("A", "B"):
+            write(os.path.join(self.music, folder, "Lunatic.m4a"), b"song")
+        os.remove(self.song)
+        self.assertEqual(self.resolve()[0], 2)
+
+    def test_scan_and_doctor_name_the_new_place(self):
+        self.run_cli("link", self.paper, self.song)
+        self.run_cli("link", self.walls, self.song)                 # the same song twice
+        new = os.path.join(self.music, "Lunatic 2.m4a")
+        os.rename(self.song, new)
+        code, out, _ = self.run_cli("doctor")
+        self.assertIn("it is at", out)
+        out = self.run_cli("scan")[1]
+        self.assertEqual(out.count("song moved:"), 1, out)
+        self.assertEqual({rec["music"]["path"] for _, _, rec in self.store().records()},
+                         {new})
 
 
 class CliTests(Base):

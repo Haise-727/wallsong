@@ -10,7 +10,8 @@ OVERVIEW = """\
 wallsong remembers which music belongs to which wallpaper.
 
 Links live in <wallpapers>/.wallsong/links.json. A wallpaper is recognised by a
-fingerprint of its content, so it keeps its music when you move or rename it."""
+fingerprint of its content, so it keeps its music when you move or rename it.
+Songs are followed the same way when they move inside the music folder."""
 
 COMMANDS = {
     "link": {
@@ -69,12 +70,13 @@ wallsong resolve --json "$wallpaper\"""",
     },
     "scan": {
         "synopsis": "scan [--dry-run]",
-        "summary": "follow moved or edited wallpapers, drop gone ones",
+        "summary": "follow moved wallpapers and songs, drop gone ones",
         "description": """\
 Walks the whole wallpapers folder (skipping .wallsong and "low res"). Records
 of moved wallpapers get their new path, edited ones get their new fingerprint,
-and records whose wallpaper cannot be found any more are dropped. --dry-run
-prints the report without saving anything. See `wallsong help matching`.""",
+and records whose wallpaper cannot be found any more are dropped. Song files
+that moved are found again too ("song moved"). --dry-run prints the report
+without saving anything. See `wallsong help matching`.""",
         "examples": "wallsong scan --dry-run\nwallsong scan",
     },
     "play": {
@@ -189,7 +191,7 @@ wallsong completion zsh > ~/.zfunc/_wallsong     # with ~/.zfunc in $fpath""",
 }
 
 TOPICS = {
-    "matching": ("how wallpapers are recognised after a move or an edit", """\
+    "matching": ("how moved or edited wallpapers and songs are found", """\
 Every record is keyed by the wallpaper's fingerprint: sha1 of the file size
 plus its first and last MB (16 hex characters). The record also keeps the
 wallpaper's path and file name as hints. A wallpaper is found by:
@@ -203,8 +205,14 @@ wallpaper's path and file name as hints. A wallpaper is found by:
 
 `scan` keeps a link it cannot place for sure and says so ("kept, unsure").
 
-The old key is deleted when a record is re-keyed, so nothing piles up. The
-music is referenced by path or URL and is not fingerprinted."""),
+The old key is deleted when a record is re-keyed, so nothing piles up.
+
+A song file is fingerprinted the same way when it is linked. If it is not at
+its path any more, wallsong looks for it in the music folder (--music, below
+every sub-folder) and in the folder it was in, and follows it there: moving or
+renaming a song keeps its links. A song linked before 0.6.2 has no fingerprint
+until the next resolve or scan; until then it is found by its file name, when
+exactly one file has it."""),
 
     "folders": ("folder rules: one song for a whole folder", """\
 `wallsong link <folder> <music>` gives a folder a rule. A wallpaper without a

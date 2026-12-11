@@ -12,6 +12,11 @@ folder) and file name as hints, so a wallpaper can still be found after it chang
 Re-keying deletes the old key, so stale links clean themselves up. `scan` does the same
 for the whole collection and drops records whose wallpaper no longer exists.
 
+A linked song file is recognised by its fingerprint as well. When it is not where the
+record says, the music folder is searched for it (and the folder it was in, for a
+rename), so a song moved or renamed there keeps playing. Links made before songs had
+a fingerprint fall back to the file name, if exactly one file has it.
+
 A folder can have a rule too ("folders", keyed by its path relative to the collection;
 the collection itself is "."). A wallpaper without a record of its own uses the rule of
 its deepest folder that has one.
@@ -50,10 +55,53 @@ def music_ref(value):
     if value.startswith(("http://", "https://")):
         return {"kind": "url", "url": value}
     path = os.path.abspath(os.path.expanduser(value))
+    ref = {"kind": "file", "path": path}
+    ref.update(_song_id(path))
     home = os.path.expanduser("~")
     if path.startswith(home + os.sep):  # keep ~ so links survive a new user name
-        path = "~" + path[len(home):]
-    return {"kind": "file", "path": path}
+        ref["path"] = "~" + path[len(home):]
+    return ref
+
+
+def _song_id(path):
+    """{"fp": .., "size": ..} for a song file, or {} when it cannot be read."""
+    try:
+        return {"fp": fingerprint(path), "size": os.path.getsize(path)}
+    except OSError:
+        return {}
+
+
+def find_song(ref, music_dir=None):
+    """Where the song file REF names is now, or None.
+
+    Looks through MUSIC_DIR and the folder the song was in (not below it: that could be
+    the home folder). A song with a fingerprint must match it; for an old link without
+    one, the file name must be unique.
+    """
+    old = os.path.expanduser(ref["path"])
+    name = os.path.basename(old)
+    candidates = []
+    if music_dir and os.path.isdir(music_dir):
+        for dirpath, dirs, files in os.walk(music_dir):
+            dirs[:] = [d for d in dirs if not d.startswith(".")]
+            candidates += [os.path.join(dirpath, n) for n in files]
+    if os.path.isdir(os.path.dirname(old)):
+        with os.scandir(os.path.dirname(old)) as entries:
+            candidates += [e.path for e in entries if e.is_file()]
+    candidates = sorted(set(map(os.path.abspath, candidates)))
+    if "fp" in ref:
+        same = [p for p in candidates if _same_song(p, ref)]
+        same.sort(key=lambda p: os.path.basename(p) != name)   # a copy keeping its name first
+        return same[0] if same else None
+    named = [p for p in candidates if os.path.basename(p) == name]
+    return named[0] if len(named) == 1 else None
+
+
+def _same_song(path, ref):
+    try:
+        return os.path.getsize(path) == ref.get("size") and fingerprint(path) == ref["fp"]
+    except OSError:
+        return False
 
 
 def music_problem(ref):
@@ -88,8 +136,9 @@ def music_label(ref):
 
 
 class Store:
-    def __init__(self, wallpapers, load=True):
+    def __init__(self, wallpapers, music=None, load=True):
         self.root = os.path.abspath(os.path.expanduser(wallpapers))
+        self.music = os.path.abspath(os.path.expanduser(music)) if music else None
         self.dir = os.path.join(self.root, STORE_DIR)
         self.file = os.path.join(self.dir, "links.json")
         self.data = self._read() if load else {"version": VERSION, "papers": {}, "folders": {}}
@@ -248,6 +297,40 @@ class Store:
         for key, rec in self.data["folders"].items():
             yield "folder", key, rec
 
+    def check_song(self, rec):
+        """Fill in a song file's fingerprint, or find the file if it moved.
+
+        Returns the song's new path when it was found somewhere else, else None.
+        """
+        music = rec.get("music", {})
+        if music.get("kind") != "file" or not music.get("path"):
+            return None
+        if os.path.isfile(os.path.expanduser(music["path"])):
+            if "fp" not in music:  # linked before songs had fingerprints
+                music.update(_song_id(os.path.expanduser(music["path"])))
+                self.dirty = True
+            return None
+        found = find_song(music, self.music)
+        if found is None:
+            return None
+        music.update(music_ref(found))
+        self.dirty = True
+        return music["path"]
+
+    def _scan_songs(self):
+        """check_song for every record, each song looked for once: [(old, new path)]."""
+        moved, found = {}, []
+        for _, _, rec in self.records():
+            music = rec.get("music", {})
+            old = music.get("path")
+            if old in moved:  # a song used by several records
+                music.update(moved[old])
+                self.dirty = True
+            elif self.check_song(rec):
+                moved[old] = {k: music[k] for k in ("path", "fp", "size")}
+                found.append((old, music["path"]))
+        return found
+
     def replace_music(self, old, new, extra=None):
         """Point every record that plays OLD at NEW (and set EXTRA fields). Returns how many."""
         n = 0
@@ -269,6 +352,7 @@ class Store:
             rec, source = self.folder_rule(paper), "folder"
         if rec is None:
             return {"status": "none"}
+        self.check_song(rec)
         music = rec.get("music", {})
         out = {"music": music, "title": music_label(music), "source": source,
                "start": rec.get("start", 0.0), "volume": rec.get("volume", 1.0)}
@@ -306,7 +390,10 @@ class Store:
                     yield os.path.join(dirpath, n)
 
     def scan(self):
-        """Walk the collection, re-key moved or edited wallpapers, drop the gone ones."""
+        """Walk the collection, re-key moved or edited wallpapers, drop the gone ones.
+
+        Song files that moved are looked for too (see find_song).
+        """
         found = {}  # fingerprint -> rel path
         by_rel = {}
         for full in self.wallpapers():
@@ -350,6 +437,7 @@ class Store:
                 report["dropped"].append(rec.get("path"))
                 del self.papers[key]
                 self.dirty = True
+        report["songs"] = self._scan_songs()
         return report
 
 

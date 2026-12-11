@@ -10,7 +10,7 @@ import shutil
 import sys
 
 from . import __version__, completion, helptext, media, player, spotify
-from .store import BrokenStore, Store, gain_for, music_label, music_problem, music_ref
+from .store import BrokenStore, Store, find_song, gain_for, music_label, music_problem, music_ref
 
 DEFAULT_WALLPAPERS = "~/Pictures/Wallpapers"
 DEFAULT_MUSIC = "~/Music"
@@ -181,6 +181,8 @@ def cmd_scan(store, a):
         print(f"  dropped: {p}")
     for p in report["unsure"]:
         print(f"  kept, unsure: {p} (several files have its name; link the right one again)")
+    for old, new in report["songs"]:
+        print(f"  song moved: {old} -> {new}")
 
 
 def mpv_command(out, offset=0.0):
@@ -372,7 +374,9 @@ def _check_links(store):
         if kind == "paper" and not os.path.exists(store.abs(rec.get("path", ""))):
             broken.append(f"{name}: the wallpaper is gone (`wallsong scan` drops or finds it)")
         elif music_problem(m):
-            broken.append(f"{name}: {music_problem(m)}")
+            moved = m.get("kind") == "file" and find_song(m, store.music)
+            broken.append(f"{name}: {music_problem(m)}"
+                          + (f" (it is at {music_ref(moved)['path']} now; `wallsong scan` relinks it)" if moved else ""))
         elif m.get("kind") == "url":
             urls += 1
         elif "lufs" not in rec:
@@ -545,12 +549,12 @@ def main(argv=None):
         (cmd_help if a.cmd == "help" else cmd_completion)(parsers, a)
         return
     try:
-        store = Store(a.wallpapers)
+        store = Store(a.wallpapers, a.music_dir)
         a.broken_store = None
     except BrokenStore as e:
         if a.cmd != "doctor":  # doctor reports it with the rest
             sys.exit(f"wallsong: {e}")
-        store, a.broken_store = Store(a.wallpapers, load=False), str(e)
+        store, a.broken_store = Store(a.wallpapers, a.music_dir, load=False), str(e)
     a.fn(store, a)
 
 

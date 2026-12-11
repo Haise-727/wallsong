@@ -7,6 +7,7 @@ import subprocess
 import tempfile
 import time
 import unittest
+from unittest import mock
 from contextlib import redirect_stdout, redirect_stderr
 
 from wallsong import completion, helptext, media, player, spotify
@@ -211,6 +212,79 @@ class SameNameTests(Base):
         os.symlink(self.walls, os.path.join(self.walls, "Arknights", "loop"))
         papers = list(self.store().wallpapers())
         self.assertEqual([os.path.basename(p) for p in papers], ["W.jpg"])
+
+
+class LinksFileTests(Base):
+    """links.json is the only place the links live: a bad one must never be made worse."""
+
+    def setUp(self):
+        super().setUp()
+        self.file = os.path.join(self.walls, ".wallsong", "links.json")
+        self.other = write(os.path.join(self.walls, "Other.jpg"), b"other" * 500)
+
+    def spoil(self, text):
+        write(self.file, text.encode())
+
+    def test_a_broken_file_is_named_and_nothing_is_written(self):
+        self.run_cli("link", self.paper, self.song)
+        self.spoil('{"papers": {')                  # a sync conflict, a full disk
+        for args in (("list",), ("resolve", self.paper), ("link", self.other, self.song)):
+            code, out, err = self.run_cli(*args)
+            self.assertEqual(code, 1)
+            self.assertIn(f"wallsong: cannot read {self.file}", err)
+            self.assertNotIn("Traceback", err)
+        with open(self.file) as f:
+            self.assertEqual(f.read(), '{"papers": {')
+
+    def test_the_backup_is_the_file_before_the_last_save(self):
+        self.run_cli("link", self.paper, self.song)
+        with open(self.file) as f:
+            first = json.load(f)
+        self.run_cli("link", self.other, self.song)
+        with open(self.file + ".bak") as f:
+            self.assertEqual(json.load(f), first)
+        self.spoil("<<<<<<< HEAD")
+        err = self.run_cli("list")[2]
+        self.assertIn("links.json.bak next to it", err)
+        shutil.copy(self.file + ".bak", self.file)
+        self.assertIn("Arknights/W.jpg", self.run_cli("list")[1])
+
+    def test_wrong_shapes_and_newer_formats_are_refused(self):
+        for text, says in (("[]", "not a JSON object"),
+                           ('{"papers": []}', '"papers" is not a set of records'),
+                           ('{"papers": {"ab": {"music": "x.mp3"}}}', '"papers" is not'),
+                           ('{"version": "1"}', "bad version"),
+                           ('{"version": 2}', "from a newer wallsong (format 2")):
+            self.spoil(text)
+            self.assertIn(says, self.run_cli("list")[2], text)
+
+    def test_two_wallsongs_saving_at_once_keep_both_changes(self):
+        self.run_cli("link", self.paper, self.song)
+        a, b = self.store(), self.store()
+        a.link(self.other, self.song)
+        b.unlink(self.paper)
+        a.save()
+        b.save()                                    # read before a saved, so it merges
+        papers = {r["path"] for r in self.store().papers.values()}
+        self.assertEqual(papers, {"Other.jpg"})
+
+    def test_a_failed_save_leaves_the_file_and_no_temp_file(self):
+        self.run_cli("link", self.paper, self.song)
+        with open(self.file) as f:
+            before = f.read()
+        s = self.store()
+        s.link(self.other, self.song)
+        with mock.patch("wallsong.store.json.dump", side_effect=OSError(28, "No space left on device")):
+            with self.assertRaises(OSError):
+                s.save()
+        with open(self.file) as f:
+            self.assertEqual(f.read(), before)
+        self.assertEqual([n for n in os.listdir(os.path.dirname(self.file)) if n.endswith(".tmp")], [])
+
+    def test_download_skips_a_hand_made_record_without_music(self):
+        self.spoil('{"papers": {"ab": {"path": "Arknights/W.jpg"}}}')
+        code, out, _ = self.run_cli("download")
+        self.assertEqual((code, out.strip()), (0, "nothing to download (no links to URLs)"))
 
 
 class CliTests(Base):
@@ -421,7 +495,6 @@ class SpotifyTests(Base):
         self.assertEqual(self.store().papers, {})
 
     def test_link_stores_the_youtube_match_and_the_spotify_source(self):
-        from unittest import mock
         with mock.patch("wallsong.spotify.fetch_page", return_value=self.PAGE), \
              mock.patch("wallsong.spotify.search_youtube", return_value=self.RESULTS):
             code, out, err = self.run_cli("link", self.paper, self.URL)
@@ -438,7 +511,6 @@ class SpotifyTests(Base):
         self.assertEqual(spotify._queries({"artist": "A", "title": "Plain"}), ["A Plain"])
 
     def test_an_empty_first_search_falls_back(self):
-        from unittest import mock
         page = self.PAGE.replace("Blinding Lights", "Blinding Lights (Night Drive)")
         def search(query):
             return [] if "Night Drive" in query else self.RESULTS   # only the short title finds it
@@ -448,7 +520,6 @@ class SpotifyTests(Base):
         self.assertEqual(ref["url"], "https://www.youtube.com/watch?v=fHI8X4OXluQ")
 
     def test_no_match_links_nothing(self):
-        from unittest import mock
         with mock.patch("wallsong.spotify.fetch_page", return_value=self.PAGE), \
              mock.patch("wallsong.spotify.search_youtube", return_value=self.RESULTS[-1:]):
             code, _, err = self.run_cli("link", self.paper, self.URL)
@@ -491,6 +562,12 @@ class SwitchTests(FakeMpv):
         with open(self.log) as f:
             self.assertIn("--start=12.2", f.read())
 
+    def test_a_reused_pid_is_not_taken_for_the_player(self):
+        with open(player.pidfile(), "w") as f:     # this test's own PID, another start time
+            f.write(f"{os.getpid()} 1\n")
+        self.assertIsNone(player.current())
+        self.assertEqual(self.run_cli("stop")[1].strip(), "nothing was playing")
+
 
 class DoctorTests(FakeMpv):
     def test_all_fine(self):
@@ -508,6 +585,13 @@ class DoctorTests(FakeMpv):
         self.assertIn("problem: Arknights/W.jpg: music file not found", out)
         code, out, _ = self.run_cli("--wallpapers", os.path.join(self.tmp, "nowhere"), "doctor")
         self.assertIn("MISSING", out)
+
+    def test_a_broken_links_file_is_reported_with_the_rest(self):
+        write(os.path.join(self.walls, ".wallsong", "links.json"), b"{")
+        code, out, _ = self.run_cli("doctor")
+        self.assertEqual(code, 1)
+        self.assertIn("links: the links file cannot be read", out)
+        self.assertIn("programs:", out)
 
 
 class CompletionTests(Base):
@@ -662,7 +746,6 @@ class ExtractFailureTests(Videos):
         self.unchanged()
 
     def test_the_final_swap_failing_puts_the_original_back(self):
-        from unittest import mock
         with mock.patch("wallsong.media.os.replace", side_effect=OSError("disk said no")):
             code, _, err = self.run_cli("--music", self.music, "extract", "--backup", self.backups, self.vid)
         self.assertEqual(code, 1)

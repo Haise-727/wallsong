@@ -15,13 +15,20 @@ for the whole collection and drops records whose wallpaper no longer exists.
 A folder can have a rule too ("folders", keyed by its path relative to the collection;
 the collection itself is "."). A wallpaper without a record of its own uses the rule of
 its deepest folder that has one.
+
+Saving takes a lock on the .wallsong folder and merges with whatever another wallsong
+saved since this one read the file, so two at once (a resolve while a download runs)
+do not undo each other. The file it replaces is kept as links.json.bak.
 """
+import contextlib
+import copy
 import datetime
 import json
 import os
 import tempfile
 
 from .fingerprint import fingerprint
+from .locking import locked
 
 VERSION = 1
 STORE_DIR = ".wallsong"
@@ -31,7 +38,7 @@ TARGET_LUFS = -18.0
 PEAK_ROOM = -1.0
 IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".webp", ".avif", ".bmp", ".jxl", ".gif"}
 VIDEO_EXTS = {".mp4", ".webm", ".mkv", ".mov", ".avi"}
-SKIP_DIRS = {STORE_DIR, "low res"}   # Ashura's upscaler keeps originals in "low res"
+SKIP_DIRS = {STORE_DIR, "low res"}  # Ashura's upscaler keeps originals in "low res"
 
 
 def is_wallpaper(path):
@@ -44,7 +51,7 @@ def music_ref(value):
         return {"kind": "url", "url": value}
     path = os.path.abspath(os.path.expanduser(value))
     home = os.path.expanduser("~")
-    if path.startswith(home + os.sep):            # keep ~ so links survive a new user name
+    if path.startswith(home + os.sep):  # keep ~ so links survive a new user name
         path = "~" + path[len(home):]
     return {"kind": "file", "path": path}
 
@@ -70,6 +77,10 @@ def gain_for(rec):
     return round(max(-30.0, min(24.0, gain)), 1)
 
 
+class BrokenStore(Exception):
+    """links.json cannot be read, or was written by a newer wallsong."""
+
+
 def music_label(ref):
     if ref.get("kind") == "file":
         return os.path.splitext(os.path.basename(ref.get("path", "")))[0]
@@ -77,28 +88,54 @@ def music_label(ref):
 
 
 class Store:
-    def __init__(self, wallpapers):
+    def __init__(self, wallpapers, load=True):
         self.root = os.path.abspath(os.path.expanduser(wallpapers))
         self.dir = os.path.join(self.root, STORE_DIR)
         self.file = os.path.join(self.dir, "links.json")
-        self.data = {"version": VERSION, "papers": {}, "folders": {}}
-        if os.path.exists(self.file):
+        self.data = self._read() if load else {"version": VERSION, "papers": {}, "folders": {}}
+        self.base = copy.deepcopy(self.data)  # as read, to merge with on save
+        self.dirty = False
+
+    def _read(self):
+        """The file's data (empty if there is none yet). Raises BrokenStore."""
+        try:
             with open(self.file, encoding="utf-8") as f:
                 loaded = json.load(f)
-            self.data["papers"] = loaded.get("papers", {})
-            self.data["folders"] = loaded.get("folders", {})
-        self.dirty = False
+        except FileNotFoundError:
+            loaded = {}
+        except (OSError, ValueError) as e:  # ValueError: bad JSON or not UTF-8
+            raise BrokenStore(self._broken(e)) from None
+        if not isinstance(loaded, dict):
+            raise BrokenStore(self._broken("not a JSON object"))
+        version = loaded.get("version", VERSION)
+        if not isinstance(version, int):
+            raise BrokenStore(self._broken(f"bad version {version!r}"))
+        if version > VERSION:
+            raise BrokenStore(f"{self.file} is from a newer wallsong (format {version}, "
+                              f"this one reads {VERSION}): upgrade wallsong")
+        data = {"version": VERSION}
+        for part in ("papers", "folders"):
+            data[part] = loaded.get(part, {})
+            if not _are_records(data[part]):
+                raise BrokenStore(self._broken(f'"{part}" is not a set of records'))
+        return data
+
+    def _broken(self, why):
+        msg = f"cannot read {self.file}: {why}"
+        if os.path.exists(self.file + ".bak"):
+            msg += ("\nlinks.json.bak next to it holds the links as they were before the last save;"
+                    "\ncopy it over links.json to go back to them")
+        return msg
 
     @property
     def papers(self):
         return self.data["papers"]
 
-    # ------------------------------------------------------------------ paths
     def rel(self, paper):
         path = os.path.abspath(os.path.expanduser(paper))
         if path.startswith(self.root + os.sep):
             return os.path.relpath(path, self.root)
-        return path                                 # outside the collection: absolute
+        return path  # outside the collection: absolute
 
     def abs(self, rel):
         return rel if os.path.isabs(rel) else os.path.join(self.root, rel)
@@ -107,14 +144,17 @@ class Store:
         if not self.dirty:
             return
         os.makedirs(self.dir, exist_ok=True)
-        fd, tmp = tempfile.mkstemp(dir=self.dir, prefix=".links.", suffix=".tmp")
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            json.dump(self.data, f, ensure_ascii=False, indent=1, sort_keys=True)
-            f.write("\n")
-        os.replace(tmp, self.file)                  # never a half-written file
+        with locked(self.dir):
+            now = self._read()
+            if now != self.base:  # another wallsong saved meanwhile
+                for part in ("papers", "folders"):
+                    self.data[part] = _merge(self.base[part], self.data[part], now[part])
+            if os.path.exists(self.file):
+                _write(self.file + ".bak", now)
+            _write(self.file, self.data)
+        self.base = copy.deepcopy(self.data)
         self.dirty = False
 
-    # ------------------------------------------------------------------ find
     def _rekey(self, old, new, rel):
         rec = self.papers.pop(old)
         rec["path"], rec["name"] = rel, os.path.basename(rel)
@@ -153,7 +193,7 @@ class Store:
             if rule:
                 return rule
             folder = os.path.dirname(folder)
-        return self.data["folders"].get(".")         # the whole collection's rule, if any
+        return self.data["folders"].get(".")  # the whole collection's rule, if any
 
     def folder_key(self, folder):
         """A folder's key in "folders": its path relative to the collection ("." for itself)."""
@@ -164,7 +204,6 @@ class Store:
             raise ValueError(f"folder rules only work inside the wallpapers folder ({self.root})")
         return rel
 
-    # ------------------------------------------------------------------ edit
     @staticmethod
     def _record(music, start, volume):
         return {
@@ -220,7 +259,6 @@ class Store:
         self.dirty = self.dirty or n > 0
         return n
 
-    # ------------------------------------------------------------------ query
     def resolve(self, paper):
         """What should play for PAPER: status ok / none / missing."""
         if not os.path.isfile(paper):
@@ -237,7 +275,7 @@ class Store:
         gain = gain_for(rec)
         if gain is not None:
             out["gain"] = gain
-        if how and how != "fingerprint":            # only when the record was updated
+        if how and how != "fingerprint":  # only when the record was updated
             out["found_by"] = how
         problem = music_problem(music)
         out["status"] = "missing" if problem else "ok"
@@ -269,7 +307,7 @@ class Store:
 
     def scan(self):
         """Walk the collection, re-key moved or edited wallpapers, drop the gone ones."""
-        found = {}                                  # fingerprint -> rel path
+        found = {}  # fingerprint -> rel path
         by_rel = {}
         for full in self.wallpapers():
             try:
@@ -283,7 +321,7 @@ class Store:
         claimed = set()
         for key in list(self.papers):
             rec = self.papers[key]
-            if os.path.isabs(rec.get("path", "")):          # outside the collection
+            if os.path.isabs(rec.get("path", "")):  # outside the collection
                 if os.path.exists(rec["path"]):
                     report["kept"] += 1
                     continue
@@ -301,7 +339,7 @@ class Store:
                 same = [fp for fp, rel in found.items()
                         if os.path.basename(rel) == rec.get("name") and fp not in self.papers]
                 new = _one_by_folder(same, found.get, rec.get("path", ""))
-                if new is None and len(same) > 1:    # several could be it: keep the link, ask
+                if new is None and len(same) > 1:  # several could be it: keep the link, ask
                     report["unsure"].append(rec.get("path"))
                     continue
             if new is not None and new not in self.papers and new not in claimed:
@@ -313,6 +351,36 @@ class Store:
                 del self.papers[key]
                 self.dirty = True
         return report
+
+
+def _are_records(value):
+    return isinstance(value, dict) and all(
+        isinstance(r, dict) and isinstance(r.get("music", {}), dict) for r in value.values())
+
+
+def _write(path, data):
+    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), prefix=".links.", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(data, f, ensure_ascii=False, indent=1, sort_keys=True)
+            f.write("\n")
+        os.replace(tmp, path)  # never a half-written file
+    except BaseException:  # a full disk, say: leave no .tmp behind
+        with contextlib.suppress(FileNotFoundError):
+            os.remove(tmp)
+        raise
+
+
+def _merge(base, ours, theirs):
+    """THEIRS with every record we added, changed or removed since BASE on top."""
+    merged = dict(theirs)
+    for key in base.keys() | ours.keys():
+        if base.get(key) != ours.get(key):
+            if key in ours:
+                merged[key] = ours[key]
+            else:
+                merged.pop(key, None)
+    return merged
 
 
 def _one_by_folder(candidates, path_of, rel):

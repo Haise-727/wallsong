@@ -10,11 +10,11 @@ import shutil
 import sys
 
 from . import __version__, completion, helptext, media, player, spotify
-from .store import Store, gain_for, music_label, music_problem, music_ref
+from .store import BrokenStore, Store, gain_for, music_label, music_problem, music_ref
 
 DEFAULT_WALLPAPERS = "~/Pictures/Wallpapers"
 DEFAULT_MUSIC = "~/Music"
-MUSIC_SUBDIR = "Wallpaper music"     # downloads and extracts go in <music>/<this>/<folder>/
+MUSIC_SUBDIR = "Wallpaper music"  # downloads and extracts go in <music>/<this>/<folder>/
 # extract's default backup. Outside the wallpapers folder on purpose: wallpaper pickers
 # that list every video under it would show the originals too.
 ORIGINALS = os.path.join(os.environ.get("XDG_DATA_HOME") or "~/.local/share", "wallsong", "originals")
@@ -47,7 +47,7 @@ def music_home(store, a, paper):
     """Where new music for PAPER goes: <music>/Wallpaper music/<its folder name>/."""
     base = os.path.join(os.path.expanduser(a.music_dir), MUSIC_SUBDIR)
     rel = store.rel(paper)
-    if os.path.isabs(rel):                          # outside the collection: no sub-folder
+    if os.path.isabs(rel):  # outside the collection: no sub-folder
         return base
     folder = rel if os.path.isdir(paper) else os.path.dirname(rel)
     return os.path.join(base, os.path.basename(folder)) if folder else base
@@ -73,7 +73,6 @@ def measure(ref, cache=None):
     return level
 
 
-# ------------------------------------------------------------------ commands
 def cmd_link(store, a):
     for p in a.paper:
         _need_exists(p)
@@ -81,7 +80,7 @@ def cmd_link(store, a):
         print("finding the Spotify song on YouTube ...", flush=True)
         try:
             music = spotify.resolve(a.music)
-        except (ValueError, RuntimeError, OSError) as e:    # not a song, no match, offline
+        except (ValueError, RuntimeError, OSError) as e:  # not a song, no match, offline
             sys.exit(f"wallsong: {e}")
         print(f"  {music['title']}: {music['url']}")
     else:
@@ -92,7 +91,7 @@ def cmd_link(store, a):
                 music["title"] = title
     if music["kind"] == "url" and a.title:
         music["title"] = a.title
-    level = measure(music)                          # once for every wallpaper
+    level = measure(music)
     for p in a.paper:
         try:
             rec = store.link(p, music, a.start, a.volume)
@@ -134,12 +133,12 @@ def cmd_unlink(store, a):
 
 def cmd_resolve(store, a):
     out = store.resolve(given_paper(a.paper))
-    store.save()                                    # a re-key found on the way is kept
+    store.save()  # a re-key found on the way is kept
     if a.json:
         _print_json(out)
     elif out["status"] == "ok":
         print(out["music"].get("path") or out["music"].get("url"))
-    elif "reason" in out:                           # a missing song, or no such wallpaper
+    elif "reason" in out:  # a missing song, or no such wallpaper
         print(out["reason"], file=sys.stderr)
     sys.exit({"ok": 0, "none": 1, "missing": 2}[out["status"]])
 
@@ -246,7 +245,7 @@ def _download(store, a, refs, where_for):
         new = music_ref(path)
         new["title"], new["source"] = title, ref.get("source") or ref["url"]
         n = store.replace_music(ref, new, measure(new))
-        store.save()                                # keep each finished download
+        store.save()  # keep each finished download
         print(f"  saved {new['path']} ({n} link{'s' if n != 1 else ''})")
     if failed:
         sys.exit(1)
@@ -254,7 +253,7 @@ def _download(store, a, refs, where_for):
 
 def cmd_download(store, a):
     """URLs of the given papers/folders, or of every record when none are given."""
-    owners = {}                                     # url -> a wallpaper or folder using it
+    owners = {}  # url -> a wallpaper or folder using it
     if a.paper:
         for p in a.paper:
             _need_exists(p)
@@ -262,13 +261,13 @@ def cmd_download(store, a):
                 rec = store.data["folders"].get(store.folder_key(p))
             else:
                 rec = store.find(p)[1]
-            if rec and rec["music"].get("kind") == "url":
+            if rec and rec.get("music", {}).get("kind") == "url":
                 owners.setdefault(json.dumps(rec["music"], sort_keys=True), p)
     else:
         for kind, key, rec in store.records():
             if rec.get("music", {}).get("kind") == "url":
                 owners.setdefault(json.dumps(rec["music"], sort_keys=True),
-                                  store.abs(rec["path"]) if kind == "paper" else store.abs(key))
+                                  store.abs(rec.get("path", "") if kind == "paper" else key))
     store.save()
     if not owners:
         print("nothing to download (no links to URLs)")
@@ -307,11 +306,11 @@ def cmd_extract(store, a):
                     backup = media.strip_audio(
                         video, os.path.join(backup_root, rel_dir) if backup_root else None)
                 except (RuntimeError, OSError):
-                    if song and os.path.exists(song):   # not linked: do not leave it behind
+                    if song and os.path.exists(song):  # not linked: do not leave it behind
                         os.remove(song)
                     raise
             if song:
-                rec = store.link(video, song)       # after the strip: the new fingerprint
+                rec = store.link(video, song)  # after the strip: the new fingerprint
                 rec.update(measure(rec["music"]))
                 store.save()
             parts = [f"music -> {music_ref(song)['path']}" if song else "silent track removed"]
@@ -362,6 +361,33 @@ def cmd_level(store, a):
         print("nothing to measure" + ("" if a.again else " (every song is measured; --again measures them anew)"))
 
 
+def _check_links(store):
+    """Print what doctor finds in the links; returns the number of problems."""
+    papers, folders = len(store.papers), len(store.data["folders"])
+    print(f"links: {papers} wallpaper{'s' * (papers != 1)}, {folders} folder rule{'s' * (folders != 1)}")
+    broken, unmeasured, urls = [], 0, 0
+    for kind, key, rec in store.records():
+        name = rec.get("path", key) if kind == "paper" else ("every wallpaper" if key == "." else key + "/")
+        m = rec.get("music", {})
+        if kind == "paper" and not os.path.exists(store.abs(rec.get("path", ""))):
+            broken.append(f"{name}: the wallpaper is gone (`wallsong scan` drops or finds it)")
+        elif music_problem(m):
+            broken.append(f"{name}: {music_problem(m)}")
+        elif m.get("kind") == "url":
+            urls += 1
+        elif "lufs" not in rec:
+            unmeasured += 1
+    for line in broken:
+        print(f"  problem: {line}")
+    if unmeasured:
+        print(f"  {unmeasured} not measured yet: `wallsong level` makes them play equally loud")
+    if urls:
+        print(f"  {urls} play from the web: `wallsong download` keeps them working offline")
+    if not (broken or unmeasured or urls):
+        print("  all fine")
+    return len(broken)
+
+
 def cmd_doctor(store, a):
     """Check what wallsong needs and what is wrong with the links. Exit 1 on a problem."""
     problems = 0
@@ -383,36 +409,21 @@ def cmd_doctor(store, a):
     walls = store.root
     if os.path.isdir(walls):
         n = sum(1 for _ in store.wallpapers())
-        print(f"  wallpapers  {short(walls)}  ({n} wallpapers)")
+        print(f"  wallpapers  {short(walls)}  ({n} wallpaper{'s' * (n != 1)})")
     else:
         problems += 1
         print(f"  wallpapers  {short(walls)}  MISSING (use --wallpapers or WALLSONG_WALLPAPERS)")
     music = os.path.expanduser(a.music_dir)
     print(f"  music       {short(music)}" + ("" if os.path.isdir(music) else "  (not there yet)"))
 
-    papers, folders = len(store.papers), len(store.data["folders"])
-    print(f"\nlinks: {papers} wallpaper{'s' * (papers != 1)}, {folders} folder rule{'s' * (folders != 1)}")
-    broken, unmeasured, urls = [], 0, 0
-    for kind, key, rec in store.records():
-        name = rec.get("path", key) if kind == "paper" else ("every wallpaper" if key == "." else key + "/")
-        m = rec.get("music", {})
-        if kind == "paper" and not os.path.exists(store.abs(rec.get("path", ""))):
-            broken.append(f"{name}: the wallpaper is gone (`wallsong scan` drops or finds it)")
-        elif music_problem(m):
-            broken.append(f"{name}: {music_problem(m)}")
-        elif m.get("kind") == "url":
-            urls += 1
-        elif "lufs" not in rec:
-            unmeasured += 1
-    for line in broken:
-        print(f"  problem: {line}")
-    if unmeasured:
-        print(f"  {unmeasured} not measured yet: `wallsong level` makes them play equally loud")
-    if urls:
-        print(f"  {urls} play from the web: `wallsong download` keeps them working offline")
-    if not (broken or unmeasured or urls):
-        print("  all fine")
-    problems += len(broken)
+    print()
+    if a.broken_store:
+        problems += 1
+        print("links: the links file cannot be read")
+        for line in a.broken_store.splitlines():
+            print(f"  {line}")
+    else:
+        problems += _check_links(store)
 
     pid = player.current()
     print(f"\nplayer: {'running, PID ' + str(pid) if pid else 'not running'} (`switch` starts it)")
@@ -436,9 +447,8 @@ def cmd_help(parsers, a):
         sys.exit(f"wallsong: no command or topic called {what!r} (try `wallsong help`)")
 
 
-# ------------------------------------------------------------------ parser
 def build_parser():
-    p = argparse.ArgumentParser(prog="wallsong", add_help=False)   # -h is handled in main()
+    p = argparse.ArgumentParser(prog="wallsong", add_help=False)  # -h is handled in main()
     p.add_argument("--version", action="version", version=f"wallsong {__version__}")
     p.add_argument("--wallpapers", metavar="DIR", default=os.environ.get("WALLSONG_WALLPAPERS", DEFAULT_WALLPAPERS))
     # dest differs from link's MUSIC argument, which would otherwise overwrite it
@@ -515,9 +525,12 @@ def build_parser():
 
 
 def main(argv=None):
+    if os.name != "posix":
+        sys.exit("wallsong: Windows is not supported yet (the player and the file locks "
+                 "need Linux or another Unix)")
     argv = sys.argv[1:] if argv is None else list(argv)
     p, parsers = build_parser()
-    if "-h" in argv or "--help" in argv:            # -h anywhere: the command's help, or the list
+    if "-h" in argv or "--help" in argv:  # -h anywhere: the command's help, or the list
         named = [w for w in argv if w in parsers]
         if named:
             parsers[named[0]].print_help()
@@ -525,13 +538,20 @@ def main(argv=None):
             print(helptext.overview())
         return
     a = p.parse_args(argv)
-    if a.cmd is None:                               # plain `wallsong`: the list
+    if a.cmd is None:
         print(helptext.overview())
         return
-    if a.cmd in ("help", "completion"):            # these need the parsers, not the store
+    if a.cmd in ("help", "completion"):  # these need the parsers, not the store
         (cmd_help if a.cmd == "help" else cmd_completion)(parsers, a)
         return
-    a.fn(Store(a.wallpapers), a)
+    try:
+        store = Store(a.wallpapers)
+        a.broken_store = None
+    except BrokenStore as e:
+        if a.cmd != "doctor":  # doctor reports it with the rest
+            sys.exit(f"wallsong: {e}")
+        store, a.broken_store = Store(a.wallpapers, load=False), str(e)
+    a.fn(store, a)
 
 
 if __name__ == "__main__":

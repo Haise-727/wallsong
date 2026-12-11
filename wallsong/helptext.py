@@ -237,12 +237,16 @@ fingerprint, path, exists, music, problem, start, volume and gain."""),
 
     "files": ("where wallsong keeps things", """\
 <wallpapers>/.wallsong/links.json     the links (paths relative to <wallpapers>)
+<wallpapers>/.wallsong/links.json.bak the links before the last save
 ~/.local/share/wallsong/originals/    videos as they were before `extract`
 <music>/Wallpaper music/<folder>/     downloaded and extracted music
 
 <wallpapers> is ~/Pictures/Wallpapers unless --wallpapers or WALLSONG_WALLPAPERS
 says otherwise; <music> is ~/Music unless --music or WALLSONG_MUSIC does. Moving
 the whole wallpapers folder keeps every link.
+
+If links.json gets damaged (a sync conflict, a hand edit), every command says
+so and changes nothing; fix it, or copy links.json.bak over it.
 
 Needs Python 3.11+. Uses mpv (play), ffmpeg (extract) and yt-dlp (download and
 URL playback) when they are installed; nothing else."""),

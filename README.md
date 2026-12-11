@@ -18,8 +18,9 @@ It also handles the two chores around wallpaper music:
   links the two. Your wallpaper player can then stay muted while the music
   plays on its own and can be paused, faded or skipped.
 * **Songs from the web.** Link a URL and play it as is, or let
-  `wallsong download` save it as a local file with yt-dlp. A Spotify song
-  link works too: it is matched to the same song on YouTube.
+  `wallsong download` save it as a local file with yt-dlp. A link is checked
+  when you add it, so a dead or private video is turned away with the reason.
+  A Spotify song link works too: it is matched to the same song on YouTube.
 
 wallsong does no fading or ducking itself. A desktop shell, bar or wallpaper
 script asks `wallsong resolve --json` and plays the answer its own way. For
@@ -50,10 +51,12 @@ Tab completion: `wallsong help completion` has the line for bash, fish or zsh.
 cd ~/Pictures/Wallpapers
 wallsong link Arknights/W.jpg ~/Music/Lunatic.m4a      # one wallpaper
 wallsong link Genshin "https://youtu.be/..."            # a whole folder
+wallsong link Miku.mp4 "https://open.spotify.com/track/..." --download
 wallsong extract --dry-run Live/*/*.mp4                 # what has sound?
 wallsong extract Live/*/*.mp4                           # move it out and link it
 wallsong play Arknights/W.jpg
 wallsong list
+wallsong doctor                                         # anything broken?
 ```
 
 Run `wallsong` or `wallsong help` for the command list, and
@@ -81,7 +84,7 @@ fades, ducking for other sound and a settings page for linking.
 
 ## Commands
 
-### `wallsong link PAPER... MUSIC [--start S] [--volume V] [--title T] [--download]`
+### `wallsong link PAPER... MUSIC [--start S] [--volume V] [--title T] [--download] [--no-check]`
 
 Give wallpapers (or a folder) their music.
 
@@ -92,7 +95,9 @@ its wallpapers without music of their own play it.
 
 A URL is played straight from the web unless you add --download, which saves
 the audio with yt-dlp into <music>/Wallpaper music/<folder>/ and links that
-file instead (see `wallsong help download`).
+file instead (see `wallsong help download`). yt-dlp checks a URL first: a dead
+or private video is refused with the reason, and a working one is named after
+its title (--title names it yourself, --no-check skips the check).
 
 Spotify's own audio cannot be played (DRM), so a Spotify song link is matched
 to the same song on YouTube: same artist and title, and a length within 8 s of

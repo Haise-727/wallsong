@@ -14,7 +14,7 @@ fingerprint of its content, so it keeps its music when you move or rename it."""
 
 COMMANDS = {
     "link": {
-        "synopsis": "link PAPER... MUSIC [--start S] [--volume V] [--title T] [--download]",
+        "synopsis": "link PAPER... MUSIC [--start S] [--volume V] [--title T] [--download] [--no-check]",
         "summary": "give wallpapers (or a folder) their music",
         "description": """\
 MUSIC is a file or an http(s) URL. Every PAPER gets the same music and any
@@ -23,7 +23,9 @@ its wallpapers without music of their own play it.
 
 A URL is played straight from the web unless you add --download, which saves
 the audio with yt-dlp into <music>/Wallpaper music/<folder>/ and links that
-file instead (see `wallsong help download`).
+file instead (see `wallsong help download`). yt-dlp checks a URL first: a dead
+or private video is refused with the reason, and a working one is named after
+its title (--title names it yourself, --no-check skips the check).
 
 Spotify's own audio cannot be played (DRM), so a Spotify song link is matched
 to the same song on YouTube: same artist and title, and a length within 8 s of

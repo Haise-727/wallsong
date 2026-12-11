@@ -233,7 +233,7 @@ class CliTests(Base):
         self.assertEqual(len(self.store().papers), 2)
         self.assertEqual(self.store().resolve(two)["start"], 4.0)
         folder = os.path.join(self.walls, "Arknights")
-        self.assertEqual(self.run_cli("link", folder, "https://example.com/a", "--title", "A")[0], 0)
+        self.assertEqual(self.run_cli("link", folder, "https://example.com/a", "--title", "A", "--no-check")[0], 0)
         out = self.store().resolve(plain)                     # no record: the folder rule
         self.assertEqual((out["source"], out["title"]), ("folder", "A"))
         self.assertIn("Arknights/ (folder)", self.run_cli("list")[1])
@@ -242,7 +242,7 @@ class CliTests(Base):
 
     def test_a_rule_for_the_whole_collection(self):
         top = write(os.path.join(self.walls, "Top.jpg"), b"top" * 500)
-        self.assertEqual(self.run_cli("link", self.walls, "https://example.com/all", "--title", "All")[0], 0)
+        self.assertEqual(self.run_cli("link", self.walls, "https://example.com/all", "--title", "All", "--no-check")[0], 0)
         self.assertEqual(self.store().data["folders"].keys(), {"."})
         for paper in (top, self.paper):                       # top level and in a folder
             out = self.store().resolve(paper)
@@ -290,7 +290,13 @@ class DownloadTests(Base):
         fake = os.path.join(bindir, "yt-dlp")
         with open(fake, "w") as f:
             f.write("""#!/bin/sh
-# Stand-in for yt-dlp: find -o TEMPLATE, write "<dir>/Song Title.opus", print title<TAB>path.
+# Stand-in for yt-dlp. --simulate (the link check): a dead video for URLs with "dead",
+# else the title. A download: find -o TEMPLATE, write "<dir>/Song Title.opus", print
+# title<TAB>path.
+case "$*" in *--simulate*)
+    case "$*" in *dead*) echo "ERROR: [youtube] dead: This video is unavailable" >&2; exit 1;; esac
+    echo "Song Title"; exit 0;;
+esac
 while [ $# -gt 0 ]; do [ "$1" = "-o" ] && out="$2"; shift; done
 dir=$(dirname "$out"); mkdir -p "$dir"; printf audio > "$dir/Song Title.opus"
 printf 'Song Title\t%s\n' "$dir/Song Title.opus"
@@ -315,6 +321,16 @@ printf 'Song Title\t%s\n' "$dir/Song Title.opus"
         self.assertEqual(res["music"]["source"], url)
         self.assertTrue(os.path.isfile(os.path.join(self.music, "Wallpaper music", "Arknights", "Song Title.opus")))
         self.assertIn("nothing to download", self.run_cli("download")[1])
+
+    def test_a_url_is_checked_when_linked(self):
+        code, out, _ = self.run_cli("link", self.paper, "https://example.com/watch?v=ok")
+        self.assertEqual(code, 0)
+        self.assertEqual(self.store().resolve(self.paper)["title"], "Song Title")   # its real name
+        code, _, err = self.run_cli("link", self.paper, "https://example.com/watch?v=dead")
+        self.assertEqual(code, 1)
+        self.assertIn("cannot play that link: This video is unavailable", err)
+        self.assertEqual(self.store().resolve(self.paper)["title"], "Song Title")   # the old link stays
+        self.assertEqual(self.run_cli("link", self.paper, "https://example.com/dead", "--no-check")[0], 0)
 
     def test_link_with_download(self):
         code, _, err = self.run_cli("--music", self.music, "link", self.paper, "https://x/y", "--download")
@@ -414,6 +430,22 @@ class SpotifyTests(Base):
         self.assertEqual(music, {"kind": "url", "url": "https://www.youtube.com/watch?v=fHI8X4OXluQ",
                                  "title": "The Weeknd - Blinding Lights",
                                  "source": "https://open.spotify.com/track/0VjIjW4GlUZAMYd2vXMi3b"})
+
+    def test_queries_drop_brackets_then_the_bracketed_part(self):
+        info = {"artist": "Example Band", "title": "夜明け (Yoake) [Remastered]"}
+        self.assertEqual(spotify._queries(info),
+                         ["Example Band 夜明け Yoake Remastered", "Example Band 夜明け"])
+        self.assertEqual(spotify._queries({"artist": "A", "title": "Plain"}), ["A Plain"])
+
+    def test_an_empty_first_search_falls_back(self):
+        from unittest import mock
+        page = self.PAGE.replace("Blinding Lights", "Blinding Lights (Night Drive)")
+        def search(query):
+            return [] if "Night Drive" in query else self.RESULTS   # only the short title finds it
+        with mock.patch("wallsong.spotify.fetch_page", return_value=page), \
+             mock.patch("wallsong.spotify.search_youtube", side_effect=search):
+            ref = spotify.resolve(self.URL)
+        self.assertEqual(ref["url"], "https://www.youtube.com/watch?v=fHI8X4OXluQ")
 
     def test_no_match_links_nothing(self):
         from unittest import mock

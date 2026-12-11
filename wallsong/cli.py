@@ -86,6 +86,10 @@ def cmd_link(store, a):
         print(f"  {music['title']}: {music['url']}")
     else:
         music = music_ref(a.music)
+        if music["kind"] == "url" and not a.no_check:
+            title = _checked_title(music["url"])
+            if title:
+                music["title"] = title
     if music["kind"] == "url" and a.title:
         music["title"] = a.title
     level = measure(music)                          # once for every wallpaper
@@ -102,6 +106,19 @@ def cmd_link(store, a):
         _download(store, a, [music], a.paper[0])
     elif music_problem(music):
         print(f"warning: {music_problem(music)}", file=sys.stderr)
+
+
+def _checked_title(url):
+    """Ask yt-dlp whether URL plays; its title, or "" when yt-dlp is not there."""
+    print("checking the link ...", flush=True)
+    try:
+        return media.check_url(url)
+    except media.ToolMissing:
+        print("warning: yt-dlp is not installed, so the link was not checked "
+              "(playing it needs yt-dlp too)", file=sys.stderr)
+        return ""
+    except RuntimeError as e:
+        sys.exit(f"wallsong: cannot play that link: {e} (--no-check links it anyway)")
 
 
 def cmd_unlink(store, a):
@@ -172,7 +189,7 @@ def mpv_command(out, offset=0.0):
     m = out["music"]
     target = os.path.abspath(os.path.expanduser(m["path"])) if m["kind"] == "file" else m["url"]
     start = float(out.get("start", 0.0)) + float(offset)
-    return ["mpv", "--no-video", "--loop-file=inf", "--really-quiet",
+    return ["mpv", "--no-video", "--loop-file=inf", "--quiet", "--msg-level=all=error",
             f"--audio-client-name={player.CLIENT}",
             f"--start={start}", f"--volume={round(100 * float(out.get('volume', 1.0)))}",
             *([f"--af=lavfi=[volume={out['gain']}dB]"] if "gain" in out else []),
@@ -445,6 +462,7 @@ def build_parser():
     s.add_argument("--volume", type=float, default=1.0, metavar="V", help="1.0 is unchanged, 0.5 is half")
     s.add_argument("--title", help="a name to show for a URL")
     s.add_argument("--download", action="store_true", help="save a URL as a local file right away")
+    s.add_argument("--no-check", action="store_true", help="link a URL without asking yt-dlp whether it plays")
 
     s = command("unlink", cmd_unlink)
     s.add_argument("paper", nargs="+", metavar="PAPER", help="wallpaper files or folders")

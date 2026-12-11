@@ -9,6 +9,8 @@ than link the wrong song.
 """
 import html
 import re
+import time
+import urllib.error
 import urllib.request
 
 from . import media
@@ -16,11 +18,15 @@ from . import media
 TRACK = re.compile(r"^(?:https?://open\.spotify\.com/(?:intl-[a-z-]+/)?track/|spotify:track:)([A-Za-z0-9]{22})")
 OTHER = re.compile(r"^(?:https?://open\.spotify\.com/|spotify:)")
 
+BRACKETS = re.compile(r"[()（）\[\]【】「」]")
+BRACKETED = re.compile(r"[(（\[【「].*?[)）\]】」]")
+
 MAX_OFF = 8          # seconds an upload may differ from Spotify's length
 SEARCH = 8           # YouTube results to look at
 # Versions nobody means by a plain song link, unless the song's own title says so
 VARIANTS = ("live", "cover", "remix", "sped up", "slowed", "nightcore", "8d", "karaoke",
-            "instrumental", "reverb", "mashup", "1 hour", "loop")
+            "instrumental", "reverb", "mashup", "1 hour", "loop", "stage", "fancam", "concert",
+            "performance", "dance practice", "ver.", "version", "reaction", "piano", "acoustic")
 
 
 class NotASong(ValueError):
@@ -42,8 +48,15 @@ def track_url(url):
 
 def fetch_page(url):
     req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 (X11; Linux x86_64)"})
-    with urllib.request.urlopen(req, timeout=15) as r:
-        return r.read().decode("utf-8", "replace")
+    try:
+        with urllib.request.urlopen(req, timeout=15) as r:
+            return r.read().decode("utf-8", "replace")
+    except urllib.error.HTTPError as e:
+        if e.code == 404:
+            raise RuntimeError("Spotify has no song at that link (check it in a browser)")
+        raise RuntimeError(f"Spotify answered with an error ({e.code}); try again later")
+    except (urllib.error.URLError, TimeoutError) as e:
+        raise RuntimeError(f"could not reach Spotify (no internet?): {getattr(e, 'reason', e)}")
 
 
 def song_info(page):
@@ -63,11 +76,19 @@ def song_info(page):
 
 
 def search_youtube(query):
-    """[(video id, seconds, title, channel)] for the first YouTube results."""
+    """[(video id, seconds, title, channel)] for the first YouTube results.
+
+    YouTube's search now and then answers with nothing for a query that works a
+    second later, so an empty answer is asked once more.
+    """
     media.need("yt-dlp")
-    r = media._run(["yt-dlp", "--flat-playlist", "--no-warnings",
-                    "--print", "%(id)s\t%(duration)s\t%(title)s\t%(channel)s",
-                    f"ytsearch{SEARCH}:{query}"])
+    for attempt in range(2):
+        r = media._run(["yt-dlp", "--flat-playlist", "--no-warnings",
+                        "--print", "%(id)s\t%(duration)s\t%(title)s\t%(channel)s",
+                        f"ytsearch{SEARCH}:{query}"])
+        if r.stdout.strip():
+            break
+        time.sleep(1)
     out = []
     for line in r.stdout.splitlines():
         parts = line.split("\t")
@@ -92,11 +113,34 @@ def pick(info, results):
         score = off
         if any(v in t and v not in wanted for v in VARIANTS):
             score += 100
-        if channel.lower() in (artist, f"{artist} - topic"):
+        if channel.lower().startswith(artist):        # "Artist", "Artist - Topic", "ARTIST OFFICIAL"
             score -= 5
         if best_score is None or score < best_score:
             best, best_score = (vid, secs, title, channel), score
     return best
+
+
+def _queries(info):
+    """What to search for, in turn: artist and title with brackets as spaces (brackets
+    can make YouTube's search come back empty), then the title without its bracketed
+    part ("セツナハナビ (Setsuna Hanabi)" is found as "セツナハナビ")."""
+    def plain(text):
+        return " ".join(BRACKETS.sub(" ", text).split())
+    first = plain(info["artist"] + " " + info["title"])
+    short = plain(info["artist"] + " " + BRACKETED.sub(" ", info["title"]))
+    return [first] if short == first else [first, short]
+
+
+def _search_all(queries):
+    """The results of every query, each video once. With "audio" added, a search finds
+    plain audio uploads, which have the studio length more often than videos do."""
+    results, seen = [], set()
+    for q in queries:
+        for r in search_youtube(q):
+            if r[0] not in seen:
+                seen.add(r[0])
+                results.append(r)
+    return results
 
 
 def resolve(url):
@@ -104,7 +148,11 @@ def resolve(url):
     the title and the Spotify link as the source."""
     song = track_url(url)
     info = song_info(fetch_page(song))
-    match = pick(info, search_youtube(f"{info['artist']} {info['title']}"))
+    match = None
+    for query in _queries(info):
+        match = pick(info, _search_all([query, f"{query} audio"]))
+        if match:
+            break
     if match is None:
         raise RuntimeError(f"no YouTube upload of {info['artist']} - {info['title']} "
                            f"has its length ({info['duration']} s); link a YouTube URL yourself")

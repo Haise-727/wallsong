@@ -127,6 +127,27 @@ def strip_audio(video, backup_dir=None):
 
 
 # ------------------------------------------------------------------ URLs
+def check_url(url):
+    """The title of what URL plays, or RuntimeError with yt-dlp's reason in plain words.
+
+    Asked when a URL is linked, so a dead or private video is refused right away
+    instead of failing silently the first time it should play.
+    """
+    need("yt-dlp")
+    try:
+        r = subprocess.run(["yt-dlp", "--simulate", "--no-playlist", "--no-warnings",
+                            "--print", "%(title)s", url], capture_output=True, text=True, timeout=60)
+    except subprocess.TimeoutExpired:
+        raise RuntimeError("yt-dlp got no answer within a minute (no internet?)")
+    if r.returncode != 0:
+        errors = [ln for ln in r.stderr.splitlines() if ln.startswith("ERROR:")]
+        # "ERROR: [youtube] AAAAAAAAAAA: This video is unavailable" -> the last part
+        reason = re.sub(r"^ERROR:\s*(\[[^\]]+\]\s*[^:]*:\s*)?", "", errors[-1]) if errors else ""
+        raise RuntimeError(reason or "yt-dlp cannot read it")
+    lines = r.stdout.strip().splitlines()
+    return lines[-1] if lines else ""
+
+
 def download_audio(url, dest_dir, name=None):
     """Download the best audio of URL into DEST_DIR with yt-dlp (no re-encode).
 

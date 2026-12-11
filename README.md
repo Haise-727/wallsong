@@ -11,7 +11,7 @@ what to play when that wallpaper is shown. Wallpapers are recognised by a
 fingerprint of their content, so a wallpaper keeps its song when you move it,
 rename it, or even edit it.
 
-It also handles the two chores around wallpaper music:
+It also handles the chores around wallpaper music:
 
 * **Video wallpapers that come with sound.** `wallsong extract` copies the
   sound out into a music file (no re-encode), removes it from the video and
@@ -21,6 +21,8 @@ It also handles the two chores around wallpaper music:
   `wallsong download` save it as a local file with yt-dlp. A link is checked
   when you add it, so a dead or private video is turned away with the reason.
   A Spotify song link works too: it is matched to the same song on YouTube.
+* **Songs at different volumes.** Every song file is measured once (EBU R128),
+  so `play` and any front end can play them all equally loud.
 
 wallsong does no fading or ducking itself. A desktop shell, bar or wallpaper
 script asks `wallsong resolve --json` and plays the answer its own way. For
@@ -29,7 +31,7 @@ everything else, `wallsong switch` plays it in the background.
 ## Install
 
 ```sh
-pipx install wallsong
+pipx install wallsong         # later: pipx upgrade wallsong
 ```
 
 Or run it from a clone without installing:
@@ -39,9 +41,10 @@ git clone https://github.com/Haise-727/wallsong
 ln -s "$PWD/wallsong/bin/wallsong" ~/.local/bin/wallsong
 ```
 
-It needs Python 3.11 or newer and nothing else from PyPI. These programs are
-used when installed: **mpv** for playing, **ffmpeg** for `extract` and
-`level`, **yt-dlp** for `download`. `wallsong doctor` checks all of it.
+It runs on Linux and needs Python 3.11 or newer, nothing else from PyPI. These
+programs are used when installed: **mpv** for playing, **ffmpeg** for `extract`
+and `level`, **yt-dlp** for links (checking, playing, downloading, Spotify
+matches). `wallsong doctor` checks all of it.
 
 Tab completion: `wallsong help completion` has the line for bash, fish or zsh.
 
@@ -410,6 +413,9 @@ songs, fades them for other sound and lets you attach them in Settings.
 python3 -m unittest discover -s tests     # extract tests run when ffmpeg is installed
 python3 tools/readme.py                    # after editing wallsong/helptext.py
 ```
+
+Pushing a version tag releases it to PyPI and GitHub; see
+[docs/releasing.md](https://github.com/Haise-727/wallsong/blob/main/docs/releasing.md).
 
 ## Licence
 

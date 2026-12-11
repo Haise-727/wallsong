@@ -1,13 +1,17 @@
 # Releasing a version
 
-A release goes to a git tag on GitHub, to PyPI (`pipx install wallsong`) and,
-once the package is there, to the AUR (`yay -S wallsong`). The tests run on
+A release goes to GitHub, to PyPI (`pipx install wallsong`) and, once the
+package is there, to the AUR (`yay -S wallsong`). The tests run on
 GitHub for every push to a branch; the README badge shows the last result.
 
 ## Every release
 
-1. Pick the number: the last part for fixes (0.6.0 to 0.6.1), the middle part
-   for new features (0.6.1 to 0.7.0).
+Pushing a version tag is the whole release: `.github/workflows/release.yml`
+checks that the tag matches the version, runs the tests, uploads the package to
+PyPI and creates the GitHub release. Nothing to click on GitHub.
+
+1. Pick the number: the last part for fixes and small changes (0.6.1 to 0.6.2),
+   the middle part for bigger features (0.6.2 to 0.7.0).
 2. Set it in three places: `pyproject.toml`, `wallsong/__init__.py` and
    `pkgver` in `packaging/aur/PKGBUILD`.
 3. Run the tests and check the README is current, then commit and push:
@@ -15,22 +19,27 @@ GitHub for every push to a branch; the README badge shows the last result.
        python3 -m unittest discover -s tests
        python3 tools/readme.py --check
 
-4. Tag the commit and push the tag (pushing a tag does not rerun the tests):
+4. Write the release title and notes in a file: the first line is the title,
+   then a blank line, then the notes in Markdown (no `#` headings: use bold).
 
-       git tag v0.6.0 && git push origin v0.6.0
+       wallsong 0.6.1: a short hook
 
-5. On GitHub: Releases, "Draft a new release", choose the tag, a title like
-   "wallsong 0.6.0" and a few lines on what changed, then Publish.
-   `.github/workflows/release.yml` checks that the tag matches the version,
-   builds the package and uploads it to PyPI. Watch it in the Actions tab; it
-   takes about a minute.
-6. Check it: `pipx upgrade wallsong` (or install it in a clean home) and
-   `wallsong --version`.
+       What changed, for people reading the release page.
+
+5. Tag with that file as the message and push the tag:
+
+       git tag -a v0.6.1 -F notes.txt --cleanup=verbatim
+       git push origin v0.6.1
+
+   A plain `git tag v0.6.1` works too: the release is then titled
+   "wallsong 0.6.1" and GitHub writes the notes from the commits.
+6. Watch it in the Actions tab ("release", about two minutes), then check
+   `pipx upgrade wallsong` and `wallsong --version`.
 7. Update the AUR package (below), once it exists there.
 
-If the release workflow fails at "the tag matches the version", the number in
-`pyproject.toml` and the tag differ: fix the file, delete the GitHub release and
-the tag (`git push --delete origin v0.6.0 && git tag -d v0.6.0`), then go from 3.
+If the release fails at "the tag matches the version", the number in
+`pyproject.toml` and the tag differ: fix the file, delete the tag
+(`git push --delete origin v0.6.1 && git tag -d v0.6.1`), then go from 3.
 A version uploaded to PyPI can never be uploaded again, even after deleting it,
 so a broken upload is fixed with the next number.
 
@@ -60,7 +69,7 @@ Then the first upload:
     updpkgsums                          # the real checksum instead of SKIP
     makepkg                             # builds and runs the tests
     makepkg --printsrcinfo > .SRCINFO
-    git add PKGBUILD .SRCINFO && git commit -m "wallsong 0.6.0" && git push
+    git add PKGBUILD .SRCINFO && git commit -m "wallsong 0.6.1" && git push
 
 Every later release, in `~/Coding/aur-wallsong`: copy the PKGBUILD over again (it
 has the new `pkgver`), set `pkgrel=1`, then `updpkgsums`, `makepkg`,

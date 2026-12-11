@@ -1,11 +1,12 @@
-# Publishing a GitHub release (tag vX.Y.Z) uploads that version to PyPI.
+# Pushing a version tag (vX.Y.Z) releases it: the package goes to PyPI and a GitHub
+# release appears with the tag's message as its notes. Nothing to click on GitHub.
 # PyPI trusts this workflow directly ("trusted publishing"), so no token is stored
-# here. docs/releasing.md has the one-time PyPI setup.
+# here. docs/releasing.md has the routine.
 name: release
 
 on:
-  release:
-    types: [published]
+  push:
+    tags: ["v*"]
 
 jobs:
   build:
@@ -19,6 +20,8 @@ jobs:
         run: |
           version=$(python -c 'import tomllib; print(tomllib.load(open("pyproject.toml", "rb"))["project"]["version"])')
           test "v$version" = "$GITHUB_REF_NAME" || { echo "tag $GITHUB_REF_NAME but version $version"; exit 1; }
+      - name: The tests pass
+        run: python -m unittest discover -s tests
       - run: python -m pip install build && python -m build
       - uses: actions/upload-artifact@v4
         with:
@@ -37,3 +40,28 @@ jobs:
           name: dist
           path: dist/
       - uses: pypa/gh-action-pypi-publish@release/v1
+
+  github:
+    needs: pypi
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: dist/
+      - name: A GitHub release from the tag's message (first line title, the rest notes)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # An annotated tag's message, read from GitHub. A plain tag has none: then the
+          # title is "wallsong X.Y.Z" and GitHub writes notes from the commits.
+          sha=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$GITHUB_REF_NAME" --jq .object.sha)
+          gh api "repos/$GITHUB_REPOSITORY/git/tags/$sha" --jq .message > message.txt 2>/dev/null || : > message.txt
+          title=$(head -n 1 message.txt)
+          tail -n +2 message.txt | sed '/./,$!d' > notes.md        # the rest, without leading blank lines
+          [ -n "$title" ] || title="wallsong ${GITHUB_REF_NAME#v}"
+          if [ -s notes.md ]; then notes=(--notes-file notes.md); else notes=(--generate-notes); fi
+          gh release view "$GITHUB_REF_NAME" -R "$GITHUB_REPOSITORY" > /dev/null 2>&1 ||
+            gh release create "$GITHUB_REF_NAME" dist/* -R "$GITHUB_REPOSITORY" --title "$title" "${notes[@]}"

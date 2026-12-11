@@ -37,7 +37,6 @@ def _run(cmd):
     return r
 
 
-# ------------------------------------------------------------------ probing
 def audio_codec(video):
     """Codec name of the first audio stream, or None when the video has no sound track."""
     need("ffprobe")
@@ -74,7 +73,6 @@ def loudness(path):
     return float(i.group(1)), float(pk.group(1))
 
 
-# ------------------------------------------------------------------ editing
 def unique_path(path):
     """PATH, or "name (2).ext" and so on when PATH is taken."""
     if not os.path.exists(path):
@@ -117,7 +115,7 @@ def strip_audio(video, backup_dir=None):
         try:
             os.replace(tmp, video)
         except OSError:
-            if backup:                              # put the original back where it was
+            if backup:  # put the original back where it was
                 shutil.move(backup, video)
             raise
         return backup
@@ -126,7 +124,6 @@ def strip_audio(video, backup_dir=None):
             os.remove(tmp)
 
 
-# ------------------------------------------------------------------ URLs
 def check_url(url):
     """The title of what URL plays, or RuntimeError with yt-dlp's reason in plain words.
 

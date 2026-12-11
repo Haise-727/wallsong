@@ -21,8 +21,8 @@ OTHER = re.compile(r"^(?:https?://open\.spotify\.com/|spotify:)")
 BRACKETS = re.compile(r"[()（）\[\]【】「」]")
 BRACKETED = re.compile(r"[(（\[【「].*?[)）\]】」]")
 
-MAX_OFF = 8          # seconds an upload may differ from Spotify's length
-SEARCH = 8           # YouTube results to look at
+MAX_OFF = 8  # seconds an upload may differ from Spotify's length
+SEARCH = 8  # YouTube results to look at
 # Versions nobody means by a plain song link, unless the song's own title says so
 VARIANTS = ("live", "cover", "remix", "sped up", "slowed", "nightcore", "8d", "karaoke",
             "instrumental", "reverb", "mashup", "1 hour", "loop", "stage", "fancam", "concert",
@@ -65,7 +65,7 @@ def song_info(page):
         m = re.search(rf'<meta (?:property|name)="{re.escape(name)}" content="([^"]*)"', page)
         return html.unescape(m.group(1)) if m else ""
     title = meta("og:title")
-    artist = meta("og:description").split(" · ")[0]     # "Artist · Album · Song · 1987"
+    artist = meta("og:description").split(" · ")[0]  # "Artist · Album · Song · 1987"
     try:
         duration = int(meta("music:duration"))
     except ValueError:
@@ -113,7 +113,7 @@ def pick(info, results):
         score = off
         if any(v in t and v not in wanted for v in VARIANTS):
             score += 100
-        if channel.lower().startswith(artist):        # "Artist", "Artist - Topic", "ARTIST OFFICIAL"
+        if channel.lower().startswith(artist):  # "Artist", "Artist - Topic", "ARTIST OFFICIAL"
             score -= 5
         if best_score is None or score < best_score:
             best, best_score = (vid, secs, title, channel), score

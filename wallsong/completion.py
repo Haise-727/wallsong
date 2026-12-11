@@ -8,7 +8,7 @@ options as folders.
 from . import helptext
 
 SHELLS = ("bash", "fish", "zsh")
-FILE_ARGS = {"paper", "video", "music"}      # positionals that are paths
+FILE_ARGS = {"paper", "video", "music"}  # positionals that are paths
 DIR_OPTS = {"--backup", "--wallpapers", "--music"}
 GLOBAL_OPTS = [("--wallpapers", "wallpapers folder"), ("--music", "music folder"), ("--version", "print the version")]
 
@@ -41,7 +41,7 @@ def script(shell, parsers):
     return {"bash": _bash, "fish": _fish, "zsh": _zsh}[shell](_spec(parsers))
 
 
-# ------------------------------------------------------------------ fish
+# fish
 def _fq(text):
     return "'" + text.replace("\\", "\\\\").replace("'", "\\'") + "'"
 
@@ -70,7 +70,7 @@ def _fish(spec):
     return "\n".join(lines)
 
 
-# ------------------------------------------------------------------ bash
+# bash
 def _bash(spec):
     names = " ".join(n for n, *_ in spec)
     cases = []
@@ -118,7 +118,7 @@ _wallsong() {{
 complete -o bashdefault -o default -F _wallsong wallsong"""
 
 
-# ------------------------------------------------------------------ zsh
+# zsh
 def _zq(text):
     """Text inside a zsh _arguments '[...]' or a _describe 'name:text' entry."""
     return text.replace("\\", "\\\\").replace("'", "'\\''").replace(":", "\\:").replace("[", "\\[").replace("]", "\\]")

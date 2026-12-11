@@ -6,16 +6,17 @@ the same file names it before and after. A switch kills the previous one first, 
 is what makes rapid wallpaper changes safe: each one ends the last, and a waiting
 player that is no longer the newest gives up instead of starting.
 
-A PID is only killed if that process is still a wallsong one (its command line says
-so), never a stranger that reused the number.
+The PID file also holds the process's start time, so a PID that was reused by some
+other program after the player ended is never killed.
 """
 import contextlib
-import fcntl
 import os
 import signal
 import time
 
-CLIENT = "wallsong"     # mpv's --audio-client-name: the stream's name in PipeWire/Pulse
+from .locking import locked
+
+CLIENT = "wallsong"  # mpv's --audio-client-name: the stream's name in PipeWire/Pulse
 
 
 def _dir():
@@ -29,30 +30,30 @@ def pidfile():
     return os.path.join(_dir(), "player.pid")
 
 
-@contextlib.contextmanager
 def _locked():
-    """One switch at a time, so two at once cannot both leave a player running."""
-    with open(os.path.join(_dir(), "player.lock"), "w") as f:
-        fcntl.flock(f, fcntl.LOCK_EX)
-        yield f
+    # one switch at a time, so two at once cannot both leave a player running
+    return locked(os.path.join(_dir(), "player.lock"))
 
 
-def _is_ours(pid):
+def _started(pid):
+    """When PID started (clock ticks after boot), or None if there is no such process."""
     try:
-        with open(f"/proc/{pid}/cmdline", "rb") as f:
-            return b"wallsong" in f.read()
+        with open(f"/proc/{pid}/stat", "rb") as f:
+            stat = f.read()
     except OSError:
-        return False
+        return None
+    # field 22; the name before it is in brackets and may contain spaces
+    return int(stat.rsplit(b")", 1)[1].split()[19])
 
 
 def current():
     """The PID of the running player, or None."""
     try:
         with open(pidfile()) as f:
-            pid = int(f.read().strip())
+            pid, started = (int(n) for n in f.read().split())
     except (OSError, ValueError):
         return None
-    return pid if _is_ours(pid) else None
+    return pid if _started(pid) == started else None
 
 
 def _stop():
@@ -82,32 +83,32 @@ def replace(argv, delay=0.0):
         _stop()
         ready_r, ready_w = os.pipe()
         pid = os.fork()
-        if pid == 0:                                    # the player; never returns
+        if pid == 0:  # the player; never returns
             try:
                 _become_player(lock, ready_r, ready_w, argv, delay)
             finally:
-                os._exit(127)                           # exec failed, or anything raised
+                os._exit(127)  # exec failed, or anything raised
         os.close(ready_r)
         with open(pidfile(), "w") as f:
-            f.write(f"{pid}\n")
-        os.close(ready_w)                               # the child may go on now
+            f.write(f"{pid} {_started(pid)}\n")
+        os.close(ready_w)  # the child may go on now
         return pid
 
 
 def _become_player(lock, ready_r, ready_w, argv, delay):
-    lock.close()                                        # or the lock lasts while it waits
+    os.close(lock)  # or the lock lasts while it waits
     os.close(ready_w)
-    os.read(ready_r, 1)                                 # until the PID file names us
+    os.read(ready_r, 1)  # until the PID file names us
     os.close(ready_r)
     _detach()
     if delay > 0:
         time.sleep(delay)
     try:
         with open(pidfile()) as f:
-            newest = int(f.read().strip()) == os.getpid()
-    except (OSError, ValueError):
+            newest = int(f.read().split()[0]) == os.getpid()
+    except (OSError, ValueError, IndexError):
         newest = False
-    if not newest:                                      # a later switch took over
+    if not newest:  # a later switch took over
         os._exit(0)
     os.execvp(argv[0], argv)
 

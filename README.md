@@ -41,8 +41,9 @@ git clone https://github.com/Haise-727/wallsong
 ln -s "$PWD/wallsong/bin/wallsong" ~/.local/bin/wallsong
 ```
 
-It runs on Linux and needs Python 3.11 or newer, nothing else from PyPI. These
-programs are used when installed: **mpv** for playing, **ffmpeg** for `extract`
+It needs Python 3.11 or newer, nothing else from PyPI. Built on Linux; on
+Windows it does not start yet (the background player behind `switch` uses
+Unix-only parts), and macOS is untested. These programs are used when installed: **mpv** for playing, **ffmpeg** for `extract`
 and `level`, **yt-dlp** for links (checking, playing, downloading, Spotify
 matches). `wallsong doctor` checks all of it.
 

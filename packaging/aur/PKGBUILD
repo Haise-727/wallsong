@@ -4,7 +4,7 @@
 pkgname=wallsong
 pkgver=0.6.2
 pkgrel=1
-pkgdesc="Remember which music belongs to which wallpaper, even after you move or edit it"
+pkgdesc="Wallpaper music for Linux: give each wallpaper its own song, or separate the audio from video wallpapers"
 arch=('any')
 url="https://github.com/Haise-727/wallsong"
 license=('MIT')

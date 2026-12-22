@@ -5,12 +5,15 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "wallsong"
 version = "0.6.2"
-description = "Remember which music belongs to which wallpaper, even after you move or edit it"
+description = "Wallpaper music for Linux: give each wallpaper its own song, or separate the audio from video wallpapers"
 license = "MIT"
 license-files = ["LICENSE"]
 readme = "README.md"
 requires-python = ">=3.11"
-keywords = ["wallpaper", "music", "mpv", "linux", "desktop"]
+keywords = [
+    "wallpaper", "live-wallpaper", "video-wallpaper", "wallpaper-music", "music", "audio",
+    "mpv", "mpvpaper", "waypaper", "swww", "awww", "hyprpaper", "hyprland", "wayland", "linux",
+]
 classifiers = [
     "Development Status :: 4 - Beta",
     "Environment :: Console",

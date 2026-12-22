@@ -3,7 +3,22 @@
 [![tests](https://github.com/Haise-727/wallsong/actions/workflows/tests.yml/badge.svg)](https://github.com/Haise-727/wallsong/actions/workflows/tests.yml)
 [![PyPI](https://img.shields.io/pypi/v/wallsong)](https://pypi.org/project/wallsong/)
 
-Remember which music belongs to which wallpaper.
+Wallpaper music for Linux. Give a wallpaper its own song, and it plays when
+that wallpaper is on screen. Works with mpvpaper, waypaper, swww/awww,
+hyprpaper, Variety, feh or your own script.
+
+## What it is for
+
+* **Play music with a still wallpaper.** Link a song file or a URL to any
+  picture. [Hook it to your wallpaper setter](#hook-it-to-your-wallpaper-setter)
+  and the music changes with the wallpaper.
+* **Separate the audio from a video wallpaper.** Your live wallpaper has sound
+  built in and you want it muted, or kept as a music file. `wallsong extract`
+  moves the sound out of the video.
+* **Keep the song when files move.** Rename or reorganise your wallpapers and
+  each one still has its music.
+
+## How it works
 
 You pick a song for a wallpaper once. wallsong keeps that link in a small file
 inside your wallpapers folder (`.wallsong/links.json`) and tells any program

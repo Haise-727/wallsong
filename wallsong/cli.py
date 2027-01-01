@@ -181,6 +181,8 @@ def cmd_scan(store, a):
         print(f"  dropped: {p}")
     for p in report["unsure"]:
         print(f"  kept, unsure: {p} (several files have its name; link the right one again)")
+    for p in report["away"]:
+        print(f"  kept, out of reach: {p} (the folder it is in is on a drive that is not mounted)")
     for old, new in report["songs"]:
         print(f"  song moved: {old} -> {new}")
 

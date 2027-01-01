@@ -208,6 +208,19 @@ class SameNameTests(Base):
         res = self.store().resolve(os.path.join(self.walls, "Games", "Genshin", "cover.jpg"))
         self.assertEqual(res["status"], "ok")
 
+    def test_scan_keeps_links_on_a_drive_that_is_away(self):
+        drive = os.path.join(self.tmp, "drive")
+        os.makedirs(drive)
+        os.symlink(drive, os.path.join(self.walls, "Live"))
+        self.link_at("Live/Genshin/a.jpg", b"genshin" * 500, self.song)
+        os.rename(drive, drive + "-away")
+        report = self.store().scan()
+        self.assertEqual((report["away"], report["dropped"]), (["Live/Genshin/a.jpg"], []))
+        code, out, _ = self.run_cli("scan")
+        self.assertIn("kept, out of reach: Live/Genshin/a.jpg", out)
+        os.rename(drive + "-away", drive)
+        self.assertEqual(self.store().scan()["kept"], 1)
+
     def test_a_symlink_loop_is_walked_once(self):
         os.symlink(self.walls, os.path.join(self.walls, "Arknights", "loop"))
         papers = list(self.store().wallpapers())

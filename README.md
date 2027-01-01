@@ -359,6 +359,7 @@ wallpaper's path and file name as hints. A wallpaper is found by:
                             name; still several: none, never a guess)
 
 `scan` keeps a link it cannot place for sure and says so ("kept, unsure").
+Links into a folder whose drive is not mounted are kept too.
 
 The old key is deleted when a record is re-keyed, so nothing piles up.
 

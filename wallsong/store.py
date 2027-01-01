@@ -404,7 +404,7 @@ class Store:
             rel = os.path.relpath(full, self.root)
             found[fp] = rel
             by_rel[rel] = fp
-        report = {"kept": 0, "moved": 0, "rekeyed": 0, "dropped": [], "unsure": []}
+        report = {"kept": 0, "moved": 0, "rekeyed": 0, "dropped": [], "unsure": [], "away": []}
         claimed = set()
         for key in list(self.papers):
             rec = self.papers[key]
@@ -422,6 +422,9 @@ class Store:
                 claimed.add(key)
                 continue
             new = by_rel.get(rec.get("path"))
+            if new is None and _drive_away(self.abs(rec.get("path", ""))):
+                report["away"].append(rec.get("path"))
+                continue
             if new is None:
                 same = [fp for fp, rel in found.items()
                         if os.path.basename(rel) == rec.get("name") and fp not in self.papers]
@@ -439,6 +442,17 @@ class Store:
                 self.dirty = True
         report["songs"] = self._scan_songs()
         return report
+
+
+def _drive_away(path):
+    """Whether PATH is in a linked folder whose target is not there, as when the drive
+    it is on is not mounted. Its wallpapers are out of reach, not gone."""
+    folder = os.path.dirname(path)
+    while folder != os.path.dirname(folder):
+        if os.path.islink(folder) and not os.path.exists(folder):
+            return True
+        folder = os.path.dirname(folder)
+    return False
 
 
 def _are_records(value):

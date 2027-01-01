@@ -2,7 +2,7 @@
 # The AUR copy of this file lives in its own git repo (ssh://aur@aur.archlinux.org/wallsong.git);
 # docs/releasing.md says how to update it for a new version.
 pkgname=wallsong
-pkgver=0.6.2
+pkgver=0.6.3
 pkgrel=1
 pkgdesc="Wallpaper music for Linux: give each wallpaper its own song, or separate the audio from video wallpapers"
 arch=('any')

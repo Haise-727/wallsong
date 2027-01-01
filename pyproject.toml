@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "wallsong"
-version = "0.6.2"
+version = "0.6.3"
 description = "Wallpaper music for Linux: give each wallpaper its own song, or separate the audio from video wallpapers"
 license = "MIT"
 license-files = ["LICENSE"]
